@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage
+  SchemaVersion="1.0"
+  AppVersion="1.0.0"
+  ProductCode="{A1E7F3C0-8B2D-4E5A-9F1C-D3B6A8E2F4C7}"
+  Name="Event Layer Mapper"
+  Description="Post-export DWG cleanup and semantic layer assignment for NZICC"
+  Author="EnterTech"
+  Icon="./Contents/ui/icon.ico"
+  HelpFile=""
+  OnlineDocumentation=""
+  FriendlyVersion="1.0.0">
+
+  <CompanyDetails
+    Name="EnterTech"
+    Url=""
+    Email="" />
+
+  <RuntimeRequirements
+    OS="Win64"
+    Platform="AutoCAD"
+    SeriesMin="R25.0"
+    SeriesMax="R25.1" />
+
+  <Components>
+    <!-- .NET DLL — creates the palette and message bridge -->
+    <ComponentEntry
+      AppName="EventLayerMapper"
+      Version="1.0.0"
+      ModuleName="./Contents/EventLayerMapper.dll"
+      AppDescription="Event Layer Mapper .NET Palette Host"
+      LoadOnAutoCADStartup="True" />
+
+    <!-- AutoLISP bridge — all ELM-* drawing commands -->
+    <ComponentEntry
+      AppName="EventLayerMapperLISP"
+      Version="1.0.0"
+      ModuleName="./Contents/bridge.lsp"
+      AppDescription="Event Layer Mapper LISP Engine"
+      LoadOnAutoCADStartup="True"
+      AppType="Lisp" />
+  </Components>
+
+</ApplicationPackage>

@@ -1,0 +1,744 @@
+/* =================================================================
+   Event Layer Mapper — palette.js
+   UI logic, state management, and WebView2 bridge communication
+   ================================================================= */
+
+// ─── State ───────────────────────────────────────────────────────
+
+const state = {
+  linkedBlocks: [],
+  linkedSelection: new Set(),
+  blocks: [],          // [{name, count}]
+  engineRun: false,
+  assignments: [],     // [{name, count, layer}]
+  unmatched: [],       // [{name, count}]
+  overrides: {},       // {blockName: layerName}
+  blockSelection: new Set(),
+  rules: [],           // [{pattern, layer}]
+  ruleMode: 'specificity',
+  grouped: true,
+  layerNames: [],
+  logExpanded: false,
+};
+
+// ─── Bridge ──────────────────────────────────────────────────────
+
+let pendingResolve = null;
+
+function sendToLisp(action, params) {
+  return new Promise((resolve) => {
+    pendingResolve = resolve;
+    const msg = { action, params: params || {} };
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage(msg);
+    } else {
+      log('No WebView2 bridge — running in standalone mode', 'warning');
+      resolve({ error: 'No bridge' });
+    }
+  });
+}
+
+if (window.chrome && window.chrome.webview) {
+  window.chrome.webview.addEventListener('message', (event) => {
+    let data = event.data;
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch (e) { data = { raw: data }; }
+    }
+    if (pendingResolve) {
+      const resolve = pendingResolve;
+      pendingResolve = null;
+      resolve(data);
+    }
+  });
+}
+
+// ─── Logging ─────────────────────────────────────────────────────
+
+function log(msg, level = 'info') {
+  const el = document.getElementById('status-log');
+  const now = new Date();
+  const ts = now.toLocaleTimeString('en-NZ', { hour12: false });
+  const entry = document.createElement('div');
+  entry.className = `log-entry ${level}`;
+  entry.innerHTML = `<span class="log-time">${ts}</span>${escapeHtml(msg)}`;
+  el.appendChild(entry);
+  el.scrollTop = el.scrollHeight;
+}
+
+function toggleLog() {
+  state.logExpanded = !state.logExpanded;
+  document.getElementById('status-log').classList.toggle('expanded', state.logExpanded);
+  document.getElementById('log-toggle-icon').textContent = state.logExpanded ? '\u25B2' : '\u25BC';
+}
+
+// ─── Section toggle ──────────────────────────────────────────────
+
+function toggleSection(id) {
+  const body = document.getElementById(id + '-body');
+  const chev = document.getElementById(id + '-chevron');
+  body.classList.toggle('collapsed');
+  chev.classList.toggle('collapsed');
+}
+
+// ─── Tab switching ───────────────────────────────────────────────
+
+function switchTab(tabId) {
+  document.querySelectorAll('.tab-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tabId);
+  });
+  document.querySelectorAll('.tab-pane').forEach(p => {
+    p.classList.toggle('active', p.id === 'tab-' + tabId);
+  });
+}
+
+// ─── Pre-Process ─────────────────────────────────────────────────
+
+async function pickBlock() {
+  log('Pick a block in the drawing...', 'info');
+  const result = await sendToLisp('elm-pick-block');
+  if (result.error) {
+    log(result.error, 'warning');
+    return;
+  }
+  if (result.blockName && !state.linkedBlocks.includes(result.blockName)) {
+    state.linkedBlocks.push(result.blockName);
+    renderLinkedBlocks();
+    log(`Added: ${result.blockName}`, 'success');
+  }
+}
+
+function removeSelectedLinked() {
+  state.linkedBlocks = state.linkedBlocks.filter((_, i) => !state.linkedSelection.has(i));
+  state.linkedSelection.clear();
+  renderLinkedBlocks();
+}
+
+function renderLinkedBlocks() {
+  const el = document.getElementById('linked-block-list');
+  const empty = document.getElementById('linked-empty');
+  if (state.linkedBlocks.length === 0) {
+    el.innerHTML = '<div class="empty-msg" id="linked-empty">No linked blocks added</div>';
+    return;
+  }
+  el.innerHTML = state.linkedBlocks.map((name, i) => {
+    const sel = state.linkedSelection.has(i) ? ' selected' : '';
+    return `<div class="linked-block-item${sel}" onclick="selectLinked(event, ${i})">${escapeHtml(name)}</div>`;
+  }).join('');
+}
+
+function selectLinked(event, idx) {
+  if (event.ctrlKey) {
+    if (state.linkedSelection.has(idx)) state.linkedSelection.delete(idx);
+    else state.linkedSelection.add(idx);
+  } else if (event.shiftKey && state.linkedSelection.size > 0) {
+    const last = Math.max(...state.linkedSelection);
+    const lo = Math.min(last, idx), hi = Math.max(last, idx);
+    for (let i = lo; i <= hi; i++) state.linkedSelection.add(i);
+  } else {
+    state.linkedSelection.clear();
+    state.linkedSelection.add(idx);
+  }
+  renderLinkedBlocks();
+}
+
+async function runPreProcess() {
+  if (state.linkedBlocks.length === 0) {
+    log('No linked blocks specified — add blocks first', 'warning');
+    return;
+  }
+  const btn = document.getElementById('btn-preprocess');
+  btn.disabled = true;
+  btn.textContent = 'Running...';
+  log('Starting pre-process...', 'info');
+
+  const result = await sendToLisp('elm-run-preprocess', { blocks: state.linkedBlocks });
+
+  btn.disabled = false;
+  btn.innerHTML = '&#9654; RUN';
+
+  if (result.error) {
+    log(`Pre-process error: ${result.error}`, 'error');
+    return;
+  }
+
+  if (result.steps) {
+    result.steps.forEach(step => {
+      if (step.step === 'explode') {
+        log(`Explode: ${step.exploded || 0} of ${step.matched || 0} matched blocks exploded`, 'success');
+      } else if (step.step === 'normalise') {
+        log(`Normalise: ${step.modelSpaceChanged || 0} model entities, ${step.blockEntsChanged || 0} block entities reset`, 'success');
+      } else if (step.step === 'purge') {
+        log('Purge complete', 'success');
+      }
+    });
+  }
+  log('Pre-process finished', 'success');
+}
+
+// ─── Blocks Tab ──────────────────────────────────────────────────
+
+function toggleGrouped() {
+  state.grouped = !state.grouped;
+  document.getElementById('btn-grouped').classList.toggle('active', state.grouped);
+  document.getElementById('btn-grouped').textContent = state.grouped ? 'Grouped' : 'Flat';
+  renderBlockList();
+}
+
+function filterBlocks() {
+  renderBlockList();
+}
+
+function selectAllBlocks() {
+  const allNames = getAllVisibleBlockNames();
+  if (state.blockSelection.size === allNames.length) {
+    state.blockSelection.clear();
+  } else {
+    state.blockSelection = new Set(allNames);
+  }
+  renderBlockList();
+}
+
+function getAllVisibleBlockNames() {
+  const source = state.engineRun
+    ? [...state.assignments.map(a => a.name || a), ...state.unmatched.map(u => u.name || u)]
+    : state.blocks.map(b => b.name);
+  return source;
+}
+
+function selectBlock(event, name) {
+  if (event.ctrlKey) {
+    if (state.blockSelection.has(name)) state.blockSelection.delete(name);
+    else state.blockSelection.add(name);
+  } else if (event.shiftKey) {
+    state.blockSelection.add(name);
+  } else {
+    state.blockSelection.clear();
+    state.blockSelection.add(name);
+  }
+  renderBlockList();
+}
+
+function groupBlocks(blocks) {
+  const groups = {};
+  blocks.forEach(b => {
+    const stem = extractStem(b.name);
+    if (!groups[stem]) groups[stem] = [];
+    groups[stem].push(b);
+  });
+  return groups;
+}
+
+function extractStem(name) {
+  let stem = name
+    .replace(/[\s_-]+\d+$/g, '')
+    .replace(/_\d{3,}$/g, '')
+    .replace(/\s+Copy\s+\d+$/gi, '')
+    .replace(/[\s_-]+\d+[\s_-]*$/g, '');
+  if (stem.length === 0) stem = name;
+  return stem;
+}
+
+function getBlockLayer(name) {
+  if (state.overrides[name]) return { layer: state.overrides[name], isOverride: true };
+  if (state.engineRun) {
+    const a = state.assignments.find(x => (x.name || x) === name);
+    if (a && a.layer) return { layer: a.layer, isOverride: false };
+  }
+  return null;
+}
+
+function getBlockCount(name) {
+  const b = state.blocks.find(x => x.name === name);
+  return b ? b.count : 0;
+}
+
+function renderBlockList() {
+  const container = document.getElementById('block-list-container');
+  const search = document.getElementById('block-search').value.toLowerCase();
+  const filter = document.getElementById('filter-dropdown').value;
+
+  let blocks = state.blocks;
+  if (search) {
+    blocks = blocks.filter(b => b.name.toLowerCase().includes(search));
+  }
+
+  if (state.engineRun && filter !== 'all') {
+    const unmatchedNames = new Set(state.unmatched.map(u => u.name || u));
+    const overriddenNames = new Set(Object.keys(state.overrides));
+    if (filter === 'unmatched') {
+      blocks = blocks.filter(b => unmatchedNames.has(b.name));
+    } else if (filter === 'matched') {
+      blocks = blocks.filter(b => !unmatchedNames.has(b.name));
+    } else if (filter === 'overridden') {
+      blocks = blocks.filter(b => overriddenNames.has(b.name));
+    }
+  }
+
+  if (blocks.length === 0) {
+    container.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted)">No blocks to display</div>';
+    return;
+  }
+
+  if (state.grouped) {
+    renderGroupedBlocks(container, blocks);
+  } else {
+    renderFlatBlocks(container, blocks);
+  }
+}
+
+function renderGroupedBlocks(container, blocks) {
+  const groups = groupBlocks(blocks);
+  const sortedKeys = Object.keys(groups).sort();
+  let html = '';
+
+  // Unmatched group first (post-engine only)
+  if (state.engineRun) {
+    const unmatchedNames = new Set(state.unmatched.map(u => u.name || u));
+    const unmatchedBlocks = blocks.filter(b => unmatchedNames.has(b.name));
+    if (unmatchedBlocks.length > 0) {
+      const totalCount = unmatchedBlocks.reduce((s, b) => s + b.count, 0);
+      html += `<div class="unmatched-group">`;
+      html += `<div class="block-group-header" onclick="toggleGroup(this)">`;
+      html += `<span class="group-chevron">&#9660;</span>`;
+      html += `<span class="group-name">UNMATCHED &#9888;</span>`;
+      html += `<span class="group-count">${unmatchedBlocks.length} types / ${totalCount} inst</span>`;
+      html += `</div><div class="block-group-body">`;
+      unmatchedBlocks.forEach(b => { html += renderBlockItem(b); });
+      html += `</div></div>`;
+    }
+  }
+
+  sortedKeys.forEach(stem => {
+    const grp = groups[stem];
+    const totalCount = grp.reduce((s, b) => s + b.count, 0);
+    const layerInfo = state.engineRun ? getBlockLayer(grp[0].name) : null;
+    const layerHtml = layerInfo ? `<span class="group-layer ${layerInfo.isOverride ? 'override' : ''}">${escapeHtml(layerInfo.layer)}</span>` : '';
+
+    html += `<div class="block-group-header" onclick="toggleGroup(this)">`;
+    html += `<span class="group-chevron">&#9660;</span>`;
+    html += `<span class="group-name">${escapeHtml(stem)}</span>`;
+    html += `<span class="group-count">${grp.length > 1 ? grp.length + ' types / ' : ''}${totalCount} inst</span>`;
+    html += layerHtml;
+    html += `</div><div class="block-group-body">`;
+    grp.forEach(b => { html += renderBlockItem(b); });
+    html += `</div>`;
+  });
+
+  container.innerHTML = html;
+}
+
+function renderFlatBlocks(container, blocks) {
+  const sorted = [...blocks].sort((a, b) => a.name.localeCompare(b.name));
+  // Virtual scrolling for large lists (>200 items rendered in chunks)
+  if (sorted.length > 200) {
+    renderVirtualList(container, sorted);
+  } else {
+    container.innerHTML = sorted.map(b => renderBlockItem(b)).join('');
+  }
+}
+
+// Virtual list: renders only visible rows + buffer, re-renders on scroll
+function renderVirtualList(container, blocks) {
+  const ROW_HEIGHT = 22;
+  const BUFFER = 20;
+  const totalHeight = blocks.length * ROW_HEIGHT;
+
+  container.innerHTML = '';
+  const spacer = document.createElement('div');
+  spacer.style.height = totalHeight + 'px';
+  spacer.style.position = 'relative';
+  container.appendChild(spacer);
+
+  const viewport = container;
+  let lastStart = -1;
+
+  function renderVisible() {
+    const scrollTop = viewport.scrollTop;
+    const viewHeight = viewport.clientHeight;
+    const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - BUFFER);
+    const end = Math.min(blocks.length, Math.ceil((scrollTop + viewHeight) / ROW_HEIGHT) + BUFFER);
+
+    if (start === lastStart) return;
+    lastStart = start;
+
+    const fragment = document.createDocumentFragment();
+    for (let i = start; i < end; i++) {
+      const b = blocks[i];
+      const div = document.createElement('div');
+      div.className = 'block-item' + (state.blockSelection.has(b.name) ? ' selected' : '');
+      div.style.position = 'absolute';
+      div.style.top = (i * ROW_HEIGHT) + 'px';
+      div.style.left = '0';
+      div.style.right = '0';
+      div.style.height = ROW_HEIGHT + 'px';
+      div.onclick = (e) => selectBlock(e, b.name);
+
+      const layerInfo = state.engineRun ? getBlockLayer(b.name) : null;
+      const layerHtml = layerInfo
+        ? `<span class="block-layer ${layerInfo.isOverride ? 'override' : ''}">${escapeHtml(layerInfo.layer)}</span>`
+        : '';
+      div.innerHTML = `<span class="block-name">${escapeHtml(b.name)}</span>
+        <span class="block-count">${b.count}</span>${layerHtml}`;
+      fragment.appendChild(div);
+    }
+
+    // Clear old virtual children (keep spacer)
+    while (spacer.firstChild) spacer.removeChild(spacer.firstChild);
+    spacer.appendChild(fragment);
+  }
+
+  viewport.onscroll = renderVisible;
+  renderVisible();
+}
+
+function renderBlockItem(b) {
+  const sel = state.blockSelection.has(b.name) ? ' selected' : '';
+  const layerInfo = state.engineRun ? getBlockLayer(b.name) : null;
+  const layerHtml = layerInfo
+    ? `<span class="block-layer ${layerInfo.isOverride ? 'override' : ''}">${escapeHtml(layerInfo.layer)}</span>`
+    : '';
+  return `<div class="block-item${sel}" data-block="${escapeAttr(b.name)}" onclick="selectBlock(event, this.dataset.block)">
+    <span class="block-name">${escapeHtml(b.name)}</span>
+    <span class="block-count">${b.count}</span>
+    ${layerHtml}
+  </div>`;
+}
+
+function toggleGroup(header) {
+  const body = header.nextElementSibling;
+  const chev = header.querySelector('.group-chevron');
+  body.classList.toggle('collapsed');
+  if (chev) chev.classList.toggle('collapsed');
+}
+
+function applyOverride() {
+  const sel = document.getElementById('override-dropdown');
+  const layer = sel.value;
+  if (!layer) return;
+  state.blockSelection.forEach(name => {
+    state.overrides[name] = layer;
+  });
+  sel.value = '';
+  renderBlockList();
+  log(`Override: ${state.blockSelection.size} block(s) → ${layer}`, 'info');
+}
+
+// ─── Rules Tab ───────────────────────────────────────────────────
+
+function setRuleMode(mode) {
+  state.ruleMode = mode;
+  document.getElementById('mode-specificity').classList.toggle('active', mode === 'specificity');
+  document.getElementById('mode-manual').classList.toggle('active', mode === 'manual');
+}
+
+function addRule(pattern, layer) {
+  const insertIdx = state.rules.length > 0 && state.rules[state.rules.length - 1].pattern === '*'
+    ? state.rules.length - 1
+    : state.rules.length;
+  state.rules.splice(insertIdx, 0, { pattern: pattern || '*new*', layer: layer || 'ARCH - CONTEXT' });
+  renderRules();
+}
+
+function deleteRule(idx) {
+  if (state.rules[idx].pattern === '*' && idx === state.rules.length - 1) return;
+  state.rules.splice(idx, 1);
+  renderRules();
+}
+
+function updateRulePattern(idx, value) {
+  state.rules[idx].pattern = value;
+}
+
+function updateRuleLayer(idx, value) {
+  state.rules[idx].layer = value;
+}
+
+function renderRules() {
+  const container = document.getElementById('rule-list-container');
+  container.innerHTML = state.rules.map((rule, idx) => {
+    const isLocked = rule.pattern === '*' && idx === state.rules.length - 1;
+    const lockClass = isLocked ? ' locked' : '';
+    const layerOptions = state.layerNames.map(ln =>
+      `<option value="${escapeAttr(ln)}" ${ln === rule.layer ? 'selected' : ''}>${escapeHtml(ln)}</option>`
+    ).join('');
+
+    return `<div class="rule-item${lockClass}" draggable="${!isLocked}" data-idx="${idx}"
+                 ondragstart="onRuleDragStart(event, ${idx})" ondragover="onRuleDragOver(event)"
+                 ondrop="onRuleDrop(event, ${idx})">
+      <span class="rule-drag-handle">${isLocked ? '' : '&#9776;'}</span>
+      <input class="rule-pattern" value="${escapeAttr(rule.pattern)}"
+             ${isLocked ? 'readonly' : ''}
+             onchange="updateRulePattern(${idx}, this.value)">
+      <select class="rule-layer-select" onchange="updateRuleLayer(${idx}, this.value)"
+              ${isLocked ? 'disabled' : ''}>
+        ${layerOptions}
+      </select>
+      <button class="rule-delete-btn" onclick="deleteRule(${idx})"
+              ${isLocked ? 'disabled' : ''}>&times;</button>
+    </div>`;
+  }).join('');
+}
+
+// Rule drag-and-drop
+let dragRuleIdx = null;
+
+function onRuleDragStart(event, idx) {
+  dragRuleIdx = idx;
+  event.dataTransfer.effectAllowed = 'move';
+}
+
+function onRuleDragOver(event) {
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+}
+
+function onRuleDrop(event, targetIdx) {
+  event.preventDefault();
+  if (dragRuleIdx === null || dragRuleIdx === targetIdx) return;
+  const lastIdx = state.rules.length - 1;
+  if (targetIdx === lastIdx && state.rules[lastIdx].pattern === '*') return;
+  const [moved] = state.rules.splice(dragRuleIdx, 1);
+  state.rules.splice(targetIdx, 0, moved);
+  dragRuleIdx = null;
+  renderRules();
+}
+
+async function findReferenceBlock() {
+  log('Pick a reference block in the drawing...', 'info');
+  const result = await sendToLisp('elm-pick-block');
+  if (result.error || !result.blockName) {
+    log(result.error || 'No block selected', 'warning');
+    return;
+  }
+  const name = result.blockName;
+  const suggested = '*' + extractStem(name).replace(/[_\s]+/g, '*') + '*';
+  const pattern = prompt(`Block: ${name}\nSuggested pattern:`, suggested);
+  if (!pattern) return;
+  const layer = prompt('Assign to layer:', 'ARCH - CONTEXT');
+  if (!layer) return;
+  addRule(pattern, layer);
+  log(`Rule added: ${pattern} → ${layer}`, 'success');
+}
+
+async function saveRuleset() {
+  log('Saving ruleset...', 'info');
+  const result = await sendToLisp('elm-save-ruleset', { rules: state.rules });
+  if (result.status === 'ok') {
+    log(`Ruleset saved to: ${result.path}`, 'success');
+  } else {
+    log(result.error || 'Save cancelled', 'warning');
+  }
+}
+
+async function loadRuleset() {
+  log('Loading ruleset...', 'info');
+  const result = await sendToLisp('elm-load-ruleset');
+  if (result.status === 'ok' && result.rules) {
+    state.rules = result.rules;
+    renderRules();
+    log(`Loaded ${result.count} rules from: ${result.path}`, 'success');
+  } else {
+    log(result.error || 'Load cancelled', 'warning');
+  }
+}
+
+async function exportRulesCsv() {
+  log('Exporting rules as CSV...', 'info');
+  const result = await sendToLisp('elm-export-rules-csv', { rules: state.rules });
+  if (result.status === 'ok') {
+    log(`CSV exported to: ${result.path}`, 'success');
+  } else {
+    log(result.error || 'Export cancelled', 'warning');
+  }
+}
+
+function loadDefaultRules() {
+  fetchConfig('default_rules.json').then(data => {
+    if (data && data.rules) {
+      state.rules = data.rules;
+    } else {
+      state.rules = defaultRulesBuiltin();
+    }
+    renderRules();
+    log(`Loaded ${state.rules.length} default rules`, 'success');
+  });
+}
+
+function defaultRulesBuiltin() {
+  return [
+    { pattern: '*truss*', layer: 'RIG - TRUSS' },
+    { pattern: '*drape*truss*', layer: 'RIG - DRAPETRUSS' },
+    { pattern: '*chain*motor*', layer: 'RIG - GENERAL' },
+    { pattern: '*hoist*', layer: 'RIG - GENERAL' },
+    { pattern: '*rigging*point*', layer: 'RIG - POINTS' },
+    { pattern: '*access*hatch*', layer: 'RIG - ACCESSHATCH' },
+    { pattern: '*speaker*', layer: 'AV - AUDIO' },
+    { pattern: '*subwoofer*', layer: 'AV - AUDIO' },
+    { pattern: '*array*', layer: 'AV - AUDIO' },
+    { pattern: '*amplifier*', layer: 'AV - AUDIO' },
+    { pattern: '*screen*', layer: 'AV - VISION' },
+    { pattern: '*projection*', layer: 'AV - VISION' },
+    { pattern: '*led*wall*', layer: 'AV - VISION' },
+    { pattern: '*floor*pit*', layer: 'AV - FLOORPIT' },
+    { pattern: '*luminaire*', layer: 'LX - BARS' },
+    { pattern: '*light*fixture*', layer: 'LX - BARS' },
+    { pattern: '*lx*bar*', layer: 'LX - BARS' },
+    { pattern: '*house*light*', layer: 'LX - HOUSE' },
+    { pattern: '*outlet*', layer: 'PWR - GENERAL' },
+    { pattern: '*distro*', layer: 'PWR - GENERAL' },
+    { pattern: '*powerlock*', layer: 'PWR - GENERAL' },
+    { pattern: '*socapex*', layer: 'PWR - GENERAL' },
+    { pattern: '*operable*wall*', layer: 'OPWALL - ALL' },
+    { pattern: '*partition*', layer: 'OPWALL - ALL' },
+    { pattern: '*opwall*storage*', layer: 'OPWALL - STORAGE' },
+    { pattern: '*stage*', layer: 'EVT - STAGE' },
+    { pattern: '*riser*', layer: 'EVT- SEATS_TPP_RISER' },
+    { pattern: '*seat*perma*', layer: 'EVT - SEATS_TPP_PERMA' },
+    { pattern: '*seat*', layer: 'EVT - SEATS_TPP_FULL' },
+    { pattern: '*sprinkler*', layer: 'FIRE - SERVICES' },
+    { pattern: '*fire*', layer: 'FIRE - SERVICES' },
+    { pattern: '*', layer: 'ARCH - CONTEXT' },
+  ];
+}
+
+// ─── Engine ──────────────────────────────────────────────────────
+
+async function runEngine() {
+  const btn = document.getElementById('btn-engine');
+  btn.disabled = true;
+  btn.textContent = 'Running...';
+  log('Fetching blocks from drawing...', 'info');
+
+  // Step 1: Get all blocks
+  const blocksResult = await sendToLisp('elm-get-all-blocks');
+  if (blocksResult.error) {
+    log(`Error: ${blocksResult.error}`, 'error');
+    btn.disabled = false;
+    btn.innerHTML = '&#9654; RUN ENGINE';
+    return;
+  }
+
+  state.blocks = blocksResult.blocks || [];
+  log(`Found ${blocksResult.uniqueBlocks} unique blocks (${blocksResult.totalInstances} instances)`, 'info');
+
+  // Step 2: Run matching engine
+  log('Running matching engine...', 'info');
+  const engineResult = await sendToLisp('elm-run-engine', {
+    rules: state.rules,
+    mode: state.ruleMode,
+    blocks: state.blocks,
+  });
+
+  if (engineResult.error) {
+    log(`Engine error: ${engineResult.error}`, 'error');
+    btn.disabled = false;
+    btn.innerHTML = '&#9654; RUN ENGINE';
+    return;
+  }
+
+  state.assignments = engineResult.assignments || [];
+  state.unmatched = engineResult.unmatchedBlocks || [];
+  state.engineRun = true;
+  state.overrides = {};
+
+  document.getElementById('btn-apply').disabled = false;
+  document.getElementById('post-engine-bar').classList.add('visible');
+
+  renderBlockList();
+  switchTab('blocks');
+
+  log(`Engine complete: ${engineResult.matched} matched, ${engineResult.unmatched} unmatched`, 'success');
+
+  btn.disabled = false;
+  btn.innerHTML = '&#9654; RUN ENGINE';
+}
+
+// ─── Apply ───────────────────────────────────────────────────────
+
+async function applyToDrawing() {
+  const btn = document.getElementById('btn-apply');
+  btn.disabled = true;
+  btn.textContent = 'Applying...';
+  log('Applying layer assignments to drawing...', 'info');
+
+  const overrideList = Object.entries(state.overrides).map(([name, layer]) => ({ name, layer }));
+
+  const result = await sendToLisp('elm-apply-layers', {
+    assignments: state.assignments,
+    overrides: overrideList,
+  });
+
+  if (result.error) {
+    log(`Apply error: ${result.error}`, 'error');
+  } else {
+    log(`Applied: ${result.applied} entities updated, ${result.missed} missed`, 'success');
+  }
+
+  btn.disabled = false;
+  btn.innerHTML = '&#10004; APPLY';
+}
+
+// ─── Utilities ───────────────────────────────────────────────────
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function escapeAttr(str) {
+  if (!str) return '';
+  return str.replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// ─── Init ────────────────────────────────────────────────────────
+
+const FALLBACK_LAYER_NAMES = [
+  '0', 'ARCH - CONTEXT', 'AV - AUDIO', 'AV - FLOORPIT', 'AV - VISION',
+  'AV - VISION_DIVIDED', 'EVT - SEATS_TPP_DIVIDED', 'EVT - SEATS_TPP_FULL',
+  'EVT - SEATS_TPP_PERMA', 'EVT - STAGE', 'EVT- SEATS_TPP_RISER',
+  'FIRE - SERVICES', 'LX - BARS', 'LX - HOUSE', 'OPWALL - ALL',
+  'OPWALL - STORAGE', 'PWR - GENERAL', 'RIG - ACCESSHATCH', 'RIG - DRAPETRUSS',
+  'RIG - GENERAL', 'RIG - POINTS', 'RIG - TRUSS',
+  'ANNO - ANNOTATION', 'ANNO - 00_GUIDES', 'ANNO - BREAKLINE_HATCH',
+  'ANNO - BREAKLINES', 'ANNO - Defpoints', 'ANNO - DIMS',
+  'ANNO - GRID HEADS', 'ANNO - GRIDS', 'ANNO - LEVEL_HEADS', 'ANNO - LEVELS',
+  'ANNO - TITLEBLOCK_BORDERLINES', 'ANNO - TITLEBLOCK_DRAWINGTITLE_TEXT',
+  'FP - CONTEXT', 'RCP - CONTEXT', 'SECTION - BACKGROUND', 'SECTION - FOREGROUND',
+];
+
+function init() {
+  log('Event Layer Mapper ready', 'info');
+}
+
+function populateLayerDropdowns() {
+  const override = document.getElementById('override-dropdown');
+  override.innerHTML = '<option value="">— Select Layer —</option>' +
+    state.layerNames.map(n => `<option value="${escapeAttr(n)}">${escapeHtml(n)}</option>`).join('');
+}
+
+// Config loading — uses virtual host mapping (https://elm.local/) when in
+// WebView2, falls back to relative paths for standalone testing.
+function fetchConfig(filename) {
+  const urls = [
+    'https://elm.local/config/' + filename,
+    '../config/' + filename,
+    filename,
+  ];
+  return urls.reduce((chain, url) =>
+    chain.then(data => data || fetch(url).then(r => r.ok ? r.json() : null).catch(() => null)),
+    Promise.resolve(null));
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  fetchConfig('layer_schema.json').then(data => {
+    if (data && data.layers) {
+      state.layerNames = data.layers.map(l => l.name);
+    } else {
+      state.layerNames = [...FALLBACK_LAYER_NAMES];
+    }
+    populateLayerDropdowns();
+  });
+
+  loadDefaultRules();
+  init();
+});

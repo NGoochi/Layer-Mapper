@@ -1,0 +1,122 @@
+PROJECT CONTEXT
+We are building a small, reliable “kit-of-parts” AutoCAD automation workflow for an NZICC-style Revit→DWG deliverable pipeline.
+The Revit exports create heavy container blocks (often representing linked RVTs) and messy layering. Our downstream workflow exports a simple block index CSV, runs an external semantic rules engine (outside AutoCAD) to decide target layers, then re-applies those layers in AutoCAD. We also need portable layer schemas (export/import as CSV).
+
+TARGET ENVIRONMENT
+- Vanilla AutoCAD (full UI session), interactive/in-session use only.
+- Single DWG at a time (no batch/accoreconsole).
+- Model space only (ignore layouts/paper space).
+- No xref editing required (but scripts must not crash if xrefs are encountered; just skip gracefully).
+- Each tool must be a separate LISP file: independent, single responsibility, easy to troubleshoot.
+- Prefer stable, deterministic logic. Avoid prompt-heavy command automation unless necessary.
+- Always print clear command-line summaries (counts, paths, skipped items).
+
+DELIVERABLES
+Create 5 separate LISP files, each defining one user command. Use consistent naming:
+- File names: 01_explode_by_name.lsp, 02_zero_to_layer0.lsp, 03_export_block_index_csv.lsp, 04_apply_layer_map_csv.lsp, 05_layer_schema_csv.lsp
+- Command names (suggested): NZX_EXPLODEBYNAME, NZX_ZERO0, NZX_EXPORTBLOCKCSV, NZX_APPLYMAPCSV, NZX_LAYERSCHEMA
+- Each command must be loadable via APPLOAD and runnable without editing code.
+- Include header comments: purpose, usage, assumptions, inputs/outputs.
+- Do NOT combine tools into one big script.
+
+SCRIPT 1 — Explode blocks by wildcard name match
+Purpose:
+Explode top-level container blocks (typically Revit-linked export blocks) so nested content becomes accessible.
+Inputs:
+- Hardcoded list (at top of file) of wildcard patterns to match block names (e.g. *AV LAYOUT*). Keep it easy for a human to edit.
+Behaviour:
+- Iterate all INSERT entities in model space.
+- Determine matching name using effective name when applicable (dynamic blocks), else normal name.
+- If name matches any wildcard pattern: explode ONLY that INSERT (top-level). Do not recurse.
+- Aim to keep nested blocks/3D masses intact where possible: the goal is to remove only the wrapper container, not “explode everything to lines”.
+- Skip xrefs gracefully if encountered.
+Output:
+- Command line summary: patterns used, inserts found, matched, exploded, failures (handle + name).
+
+SCRIPT 2 — Force everything to Layer 0 and ByLayer (deep reset)
+Purpose:
+Hard normalise DWG so all content is on Layer 0 and has ByLayer properties.
+Scope:
+- Model space entities AND entities inside all block definitions (deep reset), not just block inserts.
+Behaviour:
+A) Model space pass:
+- For every entity in model space (not just blocks):
+  - Set Layer = "0"
+  - Set Color = ByLayer, Linetype = ByLayer, Lineweight = ByLayer
+  - (If reliable) set Transparency to ByLayer too.
+B) Block definition pass (deep):
+- Iterate block definitions (BLOCK table records) and process their entities similarly.
+- Skip layout/paper space blocks and xref-dependent blocks; otherwise change what you can without crashing.
+Output:
+- Summary: model entities processed/changed, block defs processed, entities changed inside defs, skipped counts/reasons.
+
+SCRIPT 3 — Export FULL block index to CSV
+Purpose:
+Export all block INSERT instances to a simple CSV for external semantic processing.
+Scope:
+- Model space only; INSERT entities only.
+Output CSV:
+- Auto-save next to DWG:
+  FULL_BLOCK_INDEX_<DWGNAME>.csv  (DWGNAME without extension)
+- CSV header EXACT: HANDLE,BLOCKNAME
+- One row per INSERT instance:
+  - HANDLE = entity handle
+  - BLOCKNAME = effective name if applicable else normal name
+Output:
+- Summary: full path written, number of inserts exported.
+
+SCRIPT 4 — Apply block-to-layer mapping from CSV (insert entities only)
+Purpose:
+Read mapping CSV and set INSERT entity layers accordingly (do NOT touch nested geometry or block definitions).
+Input CSV schema (single flexible format):
+- Columns: KEYTYPE,KEY,LAYER
+- KEYTYPE is HANDLE or BLOCKNAME.
+Rules:
+- Build two lookups: handle→layer and blockname→layer.
+- Iterate all model space INSERTS:
+  - If handle mapping exists: apply it.
+  - Else if blockname mapping exists (exact match): apply it.
+  - Else leave unchanged.
+- Precedence: HANDLE overrides BLOCKNAME.
+Missing layers:
+- If target layer does not exist: set entity to Layer "0".
+- Print command-line notices and totals for missing layers + unmatched.
+No output report CSV.
+Output:
+- Summary: rows read, inserts updated by handle, updated by blockname, unmatched, missing layers encountered (mapped to 0).
+
+SCRIPT 5 — Export/Import Layer Schema to/from CSV
+Purpose:
+Round-trip a DWG layer schema as CSV so it can be edited and re-applied.
+CSV columns (exact):
+- NAME
+- COLOR (ACI enum)
+- LINETYPE (name)
+- LINEWEIGHT (AutoCAD enum)
+- PLOT (Plot/NoPlot enum)
+- DESCRIPTION
+- TRANSPARENCY (AutoCAD enum)
+Export:
+- Write next to DWG as LAYER_SCHEMA_<DWGNAME>.csv
+- Iterate layers (skip xref layers if you choose, but default is export all).
+Import:
+- Read CSV; for each row:
+  - If layer missing: create it.
+  - Overwrite properties to match schema (schema wins).
+Output:
+- Summary: layers exported, file path; and on import: layers created/updated/skipped.
+
+GENERAL ENGINEERING REQUIREMENTS
+- Use robust entity iteration and safe error handling; do not crash on unexpected entity types.
+- Keep model space only: do not edit paperspace/layout entities.
+- Provide readable prompts only where necessary (e.g. selecting input CSV for apply-map; selecting schema CSV for import). Otherwise auto-save outputs.
+- All file paths should be printed to command line after write.
+- Keep the code style consistent across files.
+
+TESTING INSTRUCTIONS (include in comments)
+For each tool, include a short test checklist:
+- What to run
+- What to verify (counts, file output, sample entity changes)
+- A “dry sanity” check: run twice should not produce weird repeated side effects (except explode which reduces inserts).
+
+Now generate the five LISP files accordingly.

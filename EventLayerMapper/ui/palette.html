@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Event Layer Mapper</title>
+  <link rel="stylesheet" href="palette.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- ============================================================
+         PRE-PROCESS BAR (always visible)
+         ============================================================ -->
+    <div id="preprocess-bar">
+      <div class="section-header" onclick="toggleSection('preprocess')">
+        <span>Pre-Process</span>
+        <span class="chevron" id="preprocess-chevron">&#9660;</span>
+      </div>
+      <div class="section-body" id="preprocess-body">
+        <div class="linked-block-list" id="linked-block-list">
+          <div class="empty-msg" id="linked-empty">Loading defaults...</div>
+        </div>
+        <div class="btn-row" style="gap:2px">
+          <input type="text" class="pattern-input" id="manual-pattern-input"
+                 placeholder="*wildcard*pattern*" onkeydown="if(event.key==='Enter')addManualPattern()">
+          <button class="btn btn-sm" onclick="addManualPattern()" title="Add pattern">+</button>
+          <button class="btn btn-sm" onclick="pickBlock()" title="Pick block from drawing">Pick</button>
+          <button class="btn btn-sm btn-danger" onclick="removeSelectedLinked()" title="Remove selected">-</button>
+          <div class="spacer"></div>
+          <button class="btn btn-sm btn-primary" onclick="runPreProcess()" id="btn-preprocess">&#9654; RUN</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         TABS
+         ============================================================ -->
+    <div class="tab-bar">
+      <button class="tab-btn active" data-tab="blocks" onclick="switchTab('blocks')">Blocks</button>
+      <button class="tab-btn" data-tab="rules" onclick="switchTab('rules')">Rules</button>
+    </div>
+
+    <div class="tab-content">
+
+      <!-- ============================================================
+           TAB 1: BLOCKS
+           ============================================================ -->
+      <div class="tab-pane active" id="tab-blocks">
+        <div class="toolbar">
+          <input type="text" class="search-input" id="block-search"
+                 placeholder="Search blocks..." oninput="filterBlocks()">
+          <button class="toggle-btn" id="btn-grouped" onclick="toggleGrouped()"
+                  title="Toggle grouped/flat view">Grouped</button>
+          <button class="btn btn-sm" onclick="selectAllBlocks()">All</button>
+        </div>
+
+        <div class="post-engine-bar" id="post-engine-bar">
+          <label style="font-size:10px;color:var(--text-secondary)">Override:</label>
+          <select class="layer-dropdown" id="override-dropdown" onchange="applyOverride()">
+            <option value="">— Select Layer —</option>
+          </select>
+          <select class="filter-dropdown" id="filter-dropdown" onchange="filterBlocks()">
+            <option value="all">All</option>
+            <option value="matched">Matched</option>
+            <option value="unmatched">Unmatched</option>
+            <option value="overridden">Overridden</option>
+          </select>
+        </div>
+
+        <div class="block-list-container" id="block-list-container">
+          <div style="padding:20px;text-align:center;color:var(--text-muted)">
+            Run Pre-Process, then click <b>RUN ENGINE</b> to see blocks.
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================================================
+           TAB 2: RULES
+           ============================================================ -->
+      <div class="tab-pane" id="tab-rules">
+        <div class="rules-toolbar">
+          <div class="mode-toggle">
+            <button class="mode-btn active" id="mode-specificity"
+                    onclick="setRuleMode('specificity')">Specificity</button>
+            <button class="mode-btn" id="mode-manual"
+                    onclick="setRuleMode('manual')">Manual</button>
+          </div>
+          <div class="spacer"></div>
+          <button class="btn btn-sm" onclick="addRule()">+ Add</button>
+          <button class="btn btn-sm" onclick="findReferenceBlock()">Find Block</button>
+        </div>
+
+        <div class="rules-toolbar" style="border-bottom:1px solid var(--border)">
+          <button class="btn btn-sm" onclick="saveRuleset()">Save</button>
+          <button class="btn btn-sm" onclick="loadRuleset()">Load</button>
+          <button class="btn btn-sm" onclick="exportRulesCsv()">CSV</button>
+          <div class="spacer"></div>
+          <button class="btn btn-sm" onclick="loadDefaultRules()">Defaults</button>
+        </div>
+
+        <div class="rule-list-container" id="rule-list-container">
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ============================================================
+         FOOTER
+         ============================================================ -->
+    <div id="footer">
+      <div class="footer-buttons">
+        <button class="btn btn-action" onclick="runEngine()" id="btn-engine">&#9654; RUN ENGINE</button>
+        <button class="btn btn-action btn-apply" onclick="applyToDrawing()"
+                id="btn-apply" disabled>&#10004; APPLY</button>
+      </div>
+      <div class="status-log-header" onclick="toggleLog()">
+        <span>Status Log</span>
+        <span id="log-toggle-icon">&#9660;</span>
+      </div>
+      <div class="status-log" id="status-log"></div>
+    </div>
+
+  </div>
+
+  <script src="palette.js"></script>
+</body>
+</html>

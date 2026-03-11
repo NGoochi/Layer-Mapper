@@ -1,0 +1,16 @@
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\EventLayerMapper.csproj.AssemblyReference.cache
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\EventLayerMapper.GeneratedMSBuildEditorConfig.editorconfig
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\EventLayerMapper.AssemblyInfoInputs.cache
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\EventLayerMapper.AssemblyInfo.cs
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\EventLayerMapper.csproj.CoreCompileInputs.cache
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\bin\runtimes\win-x86\native\WebView2Loader.dll
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\bin\runtimes\win-x64\native\WebView2Loader.dll
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\bin\runtimes\win-arm64\native\WebView2Loader.dll
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\bin\EventLayerMapper.deps.json
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\bin\EventLayerMapper.dll
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\bin\EventLayerMapper.pdb
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\EventLay.2C748F39.Up2Date
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\EventLayerMapper.dll
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\refint\EventLayerMapper.dll
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\EventLayerMapper.pdb
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\ref\EventLayerMapper.dll
