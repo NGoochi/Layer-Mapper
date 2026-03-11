@@ -19,13 +19,29 @@
       </div>
       <div class="section-body" id="preprocess-body">
         <div class="linked-block-list" id="linked-block-list">
-          <div class="empty-msg" id="linked-empty">No linked blocks added</div>
+          <div class="empty-msg" id="linked-empty">Loading defaults...</div>
         </div>
-        <div class="btn-row">
-          <button class="btn btn-sm" onclick="pickBlock()">+ Pick from Drawing</button>
-          <button class="btn btn-sm btn-danger" onclick="removeSelectedLinked()">- Remove</button>
+        <div class="btn-row" style="gap:2px">
+          <input type="text" class="pattern-input" id="manual-pattern-input"
+                 placeholder="*wildcard*pattern*" onkeydown="if(event.key==='Enter')addManualPattern()">
+          <button class="btn btn-sm" onclick="addManualPattern()" title="Add pattern">+</button>
+          <button class="btn btn-sm" onclick="pickBlock()" title="Pick block from drawing">Pick</button>
+          <button class="btn btn-sm btn-danger" onclick="removeSelectedLinked()" title="Remove selected">-</button>
           <div class="spacer"></div>
           <button class="btn btn-sm btn-primary" onclick="runPreProcess()" id="btn-preprocess">&#9654; RUN</button>
+        </div>
+        <div class="layer-manager-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="layer-manager-toggle"
+                   onchange="toggleLayerManager()"> Layer Manager
+          </label>
+        </div>
+        <div class="layer-manager-body collapsed" id="layer-manager-body">
+          <div class="btn-row" style="gap:4px">
+            <button class="btn btn-sm" onclick="importLayerCsv()">Import CSV</button>
+            <button class="btn btn-sm" onclick="exportLayerCsv()">Export CSV</button>
+            <button class="btn btn-sm btn-primary" onclick="loadLayersToDrawing()">Load to DWG</button>
+          </div>
         </div>
       </div>
     </div>

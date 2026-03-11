@@ -13,6 +13,8 @@ const state = {
   assignments: [],     // [{name, count, layer}]
   unmatched: [],       // [{name, count}]
   overrides: {},       // {blockName: layerName}
+  lastApplied: {},     // {blockName: layerName} snapshot after last successful apply
+  importedLayers: null, // layer defs from CSV import, or null for schema default
   blockSelection: new Set(),
   rules: [],           // [{pattern, layer}]
   ruleMode: 'specificity',
@@ -116,6 +118,55 @@ function loadDefaultExplodePatterns() {
     renderLinkedBlocks();
     log(`Loaded ${state.linkedBlocks.length} default explode patterns`, 'info');
   });
+}
+
+// ─── Layer Manager ───────────────────────────────────────────────
+
+function toggleLayerManager() {
+  const body = document.getElementById('layer-manager-body');
+  const checked = document.getElementById('layer-manager-toggle').checked;
+  body.classList.toggle('collapsed', !checked);
+}
+
+async function importLayerCsv() {
+  log('Importing layer CSV...', 'info');
+  const result = await sendToLisp('elm-import-layer-csv');
+  if (result.error) {
+    log(`Import error: ${result.error}`, 'error');
+    return;
+  }
+  if (result.status === 'cancelled') {
+    log('Import cancelled', 'info');
+    return;
+  }
+  if (result.layers && result.layers.length > 0) {
+    state.importedLayers = result.layers;
+    state.layerNames = result.layers.map(l => l.name || l);
+    populateLayerDropdowns();
+    renderRules();
+    log(`Imported ${result.count} layers from CSV`, 'success');
+  }
+}
+
+async function exportLayerCsv() {
+  log('Exporting layer CSV...', 'info');
+  const result = await sendToLisp('elm-export-layer-csv');
+  if (result.status === 'ok') {
+    log(`Layer CSV exported to: ${result.path}`, 'success');
+  } else {
+    log(result.error || 'Export cancelled', 'warning');
+  }
+}
+
+async function loadLayersToDrawing() {
+  log('Loading layers to drawing...', 'info');
+  const params = state.importedLayers ? { layers: state.importedLayers } : {};
+  const result = await sendToLisp('elm-ensure-layers', params);
+  if (result.error) {
+    log(`Error: ${result.error}`, 'error');
+  } else {
+    log(`Layers loaded: ${result.created} created, ${result.updated} updated`, 'success');
+  }
 }
 
 // ─── Pre-Process ─────────────────────────────────────────────────
@@ -478,6 +529,7 @@ function addRule(pattern, layer) {
     : state.rules.length;
   state.rules.splice(insertIdx, 0, { pattern: pattern || '*new*', layer: layer || 'ARCH - CONTEXT' });
   renderRules();
+  return insertIdx;
 }
 
 function deleteRule(idx) {
@@ -553,12 +605,21 @@ async function findReferenceBlock() {
   }
   const name = result.blockName;
   const suggested = '*' + extractStem(name).replace(/[_\s]+/g, '*') + '*';
-  const pattern = prompt(`Block: ${name}\nSuggested pattern:`, suggested);
-  if (!pattern) return;
-  const layer = prompt('Assign to layer:', 'ARCH - CONTEXT');
-  if (!layer) return;
-  addRule(pattern, layer);
-  log(`Rule added: ${pattern} → ${layer}`, 'success');
+  const idx = addRule(suggested, 'ARCH - CONTEXT');
+  switchTab('rules');
+  log(`Rule added from block: ${suggested} — edit pattern and layer as needed`, 'success');
+
+  requestAnimationFrame(() => {
+    const container = document.getElementById('rule-list-container');
+    const ruleEl = container.children[idx];
+    if (ruleEl) {
+      ruleEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      ruleEl.classList.add('highlight-flash');
+      setTimeout(() => ruleEl.classList.remove('highlight-flash'), 1500);
+      const patInput = ruleEl.querySelector('.rule-pattern');
+      if (patInput) patInput.focus();
+    }
+  });
 }
 
 async function saveRuleset() {
@@ -696,23 +757,53 @@ async function runEngine() {
 
 // ─── Apply ───────────────────────────────────────────────────────
 
+function buildAppliedMap(assignments, overrides) {
+  const map = {};
+  (assignments || []).forEach(a => { if (a.name && a.layer) map[a.name] = a.layer; });
+  Object.entries(overrides || {}).forEach(([name, layer]) => { map[name] = layer; });
+  return map;
+}
+
 async function applyToDrawing() {
   const btn = document.getElementById('btn-apply');
   btn.disabled = true;
   btn.textContent = 'Applying...';
-  log('Applying layer assignments to drawing...', 'info');
 
-  const overrideList = Object.entries(state.overrides).map(([name, layer]) => ({ name, layer }));
+  const currentMap = buildAppliedMap(state.assignments, state.overrides);
+  const diffAssignments = [];
+  const diffOverrides = [];
+
+  for (const a of state.assignments) {
+    if (!a.name || !a.layer) continue;
+    if (state.lastApplied[a.name] === a.layer && !state.overrides[a.name]) continue;
+    diffAssignments.push(a);
+  }
+  for (const [name, layer] of Object.entries(state.overrides)) {
+    if (state.lastApplied[name] === layer) continue;
+    diffOverrides.push({ name, layer });
+  }
+
+  const totalChanges = diffAssignments.length + diffOverrides.length;
+  if (totalChanges === 0) {
+    log('No changes to apply — all blocks already on correct layers', 'info');
+    btn.disabled = false;
+    btn.innerHTML = '&#10004; APPLY';
+    return;
+  }
+
+  log(`Applying ${totalChanges} changed assignment(s)...`, 'info');
 
   const result = await sendToLisp('elm-apply-layers', {
-    assignments: state.assignments,
-    overrides: overrideList,
+    assignments: diffAssignments,
+    overrides: diffOverrides,
   });
 
   if (result.error) {
     log(`Apply error: ${result.error}`, 'error');
   } else {
-    log(`Applied: ${result.applied} entities updated, ${result.missed} missed`, 'success');
+    state.lastApplied = currentMap;
+    const skipped = result.skipped || 0;
+    log(`Applied: ${result.applied} updated, ${skipped} already correct, ${result.missed} missed`, 'success');
   }
 
   btn.disabled = false;

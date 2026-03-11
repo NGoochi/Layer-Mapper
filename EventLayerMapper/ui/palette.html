@@ -30,6 +30,19 @@
           <div class="spacer"></div>
           <button class="btn btn-sm btn-primary" onclick="runPreProcess()" id="btn-preprocess">&#9654; RUN</button>
         </div>
+        <div class="layer-manager-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="layer-manager-toggle"
+                   onchange="toggleLayerManager()"> Layer Manager
+          </label>
+        </div>
+        <div class="layer-manager-body collapsed" id="layer-manager-body">
+          <div class="btn-row" style="gap:4px">
+            <button class="btn btn-sm" onclick="importLayerCsv()">Import CSV</button>
+            <button class="btn btn-sm" onclick="exportLayerCsv()">Export CSV</button>
+            <button class="btn btn-sm btn-primary" onclick="loadLayersToDrawing()">Load to DWG</button>
+          </div>
+        </div>
       </div>
     </div>
 

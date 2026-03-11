@@ -14,3 +14,4 @@ c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\s
 c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\refint\EventLayerMapper.dll
 c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\EventLayerMapper.pdb
 c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\ref\EventLayerMapper.dll
+c:\Users\User\Documents\EnterTech\NZICC Drafting\Layer Mapper\EventLayerMapper\src\obj\Release\EventLayerMapper.sourcelink.json

@@ -570,16 +570,20 @@
 ;;; COMMAND: ELM-ENSURE-LAYERS
 ;;;=============================================================================
 
-(defun c:ELM-ENSURE-LAYERS (/ schema layers cnt-created cnt-updated layer-data
+(defun c:ELM-ENSURE-LAYERS (/ params schema layers cnt-created cnt-updated layer-data
                               lname lcolor ltype lweight ltransp lplot)
-  "Creates/updates all layers from the layer schema JSON."
-  (setq schema (elm-json-read-file (elm-config-path "layer_schema.json")))
-  (if (not schema)
+  "Creates/updates layers. Uses params 'layers' if provided, else reads layer_schema.json."
+  (setq params (elm-read-params))
+  (setq layers (cdr (assoc "layers" params)))
+  (if (not layers)
     (progn
-      (elm-write-result (list (cons "error" "Could not read layer_schema.json")))
-      (princ "\n[ELM] Error: layer_schema.json not found."))
+      (setq schema (elm-json-read-file (elm-config-path "layer_schema.json")))
+      (if schema (setq layers (cdr (assoc "layers" schema))))))
+  (if (not layers)
     (progn
-      (setq layers (cdr (assoc "layers" schema)))
+      (elm-write-result (list (cons "error" "No layer data available")))
+      (princ "\n[ELM] Error: no layer data found."))
+    (progn
       (setq cnt-created 0 cnt-updated 0)
       (foreach layer-data layers
         (setq lname   (cdr (assoc "name" layer-data))
@@ -669,9 +673,10 @@
 ;;; COMMAND: ELM-APPLY-LAYERS
 ;;;=============================================================================
 
-(defun c:ELM-APPLY-LAYERS (/ params assignments overrides ss n i ent blkname
-                              target-map target cnt-applied cnt-missed)
-  "Commits layer assignments to the drawing. Wrapped in a single undo group."
+(defun c:ELM-APPLY-LAYERS (/ params assignments overrides ss n i ent blkname ed
+                              target-map target current-layer
+                              cnt-applied cnt-skipped cnt-missed)
+  "Commits layer assignments to the drawing. Skips entities already on the correct layer."
   (setq params (elm-read-params))
   (setq assignments (cdr (assoc "assignments" params)))
   (setq overrides   (cdr (assoc "overrides" params)))
@@ -694,7 +699,7 @@
 
   ;; Apply in a single undo group
   (command "._UNDO" "_BE")
-  (setq cnt-applied 0 cnt-missed 0)
+  (setq cnt-applied 0 cnt-skipped 0 cnt-missed 0)
   (setq ss (ssget "_X" (list (cons 0 "INSERT") (cons 410 "Model"))))
   (if ss
     (progn
@@ -708,13 +713,16 @@
             (if target
               (if (tblsearch "LAYER" target)
                 (progn
-                  (vl-catch-all-apply
-                    (function (lambda ()
-                      (entmod (subst (cons 8 target)
-                                     (assoc 8 (entget ent))
-                                     (entget ent)))))
-                    '())
-                  (setq cnt-applied (1+ cnt-applied)))
+                  (setq ed (entget ent))
+                  (setq current-layer (cdr (assoc 8 ed)))
+                  (if (= (strcase current-layer) (strcase target))
+                    (setq cnt-skipped (1+ cnt-skipped))
+                    (progn
+                      (vl-catch-all-apply
+                        (function (lambda ()
+                          (entmod (subst (cons 8 target) (assoc 8 ed) ed))))
+                        '())
+                      (setq cnt-applied (1+ cnt-applied)))))
                 (setq cnt-missed (1+ cnt-missed)))
               (setq cnt-missed (1+ cnt-missed)))))
         (setq i (1+ i)))))
@@ -723,8 +731,10 @@
   (elm-write-result
     (list (cons "status" "ok")
           (cons "applied" cnt-applied)
+          (cons "skipped" cnt-skipped)
           (cons "missed" cnt-missed)))
-  (princ (strcat "\n[ELM] Applied: " (itoa cnt-applied) " entities, "
+  (princ (strcat "\n[ELM] Applied: " (itoa cnt-applied) " changed, "
+                 (itoa cnt-skipped) " already correct, "
                  (itoa cnt-missed) " missed."))
   (princ))
 
@@ -800,6 +810,137 @@
     (progn
       (elm-write-result (list (cons "status" "cancelled")))
       (princ "\n[ELM] Export cancelled.")))
+  (princ))
+
+;;;=============================================================================
+;;; COMMAND: ELM-IMPORT-LAYER-CSV
+;;;=============================================================================
+
+(defun c:ELM-IMPORT-LAYER-CSV (/ path fp line parts layers lname lcolor ltype
+                                  lweight ltransp lplot first-line)
+  "Import layer definitions from a CSV file. Returns the parsed layer list."
+  (setq path (getfiled "Import Layer CSV" "" "csv" 0))
+  (if (and path (/= path ""))
+    (progn
+      (setq fp (open path "r"))
+      (if fp
+        (progn
+          (setq layers '() first-line T)
+          (while (setq line (read-line fp))
+            (if first-line
+              (setq first-line nil)
+              (progn
+                (setq parts (elm-csv-split line))
+                (if (>= (length parts) 1)
+                  (progn
+                    (setq lname   (nth 0 parts)
+                          lcolor  (if (>= (length parts) 2) (nth 1 parts) "")
+                          ltype   (if (>= (length parts) 3) (nth 2 parts) "Continuous")
+                          lweight (if (>= (length parts) 4) (nth 3 parts) "")
+                          ltransp (if (>= (length parts) 5) (nth 4 parts) "0")
+                          lplot   (if (>= (length parts) 6) (nth 5 parts) "Yes"))
+                    (if (and lname (> (strlen lname) 0))
+                      (setq layers
+                        (append layers
+                          (list (list
+                            (cons "name" lname)
+                            (cons "color" (if (and lcolor (> (strlen lcolor) 0))
+                                            (atoi lcolor) 7))
+                            (cons "linetype" (if (and ltype (> (strlen ltype) 0))
+                                               ltype "Continuous"))
+                            (cons "lineweight" (if (and lweight (> (strlen lweight) 0))
+                                                 lweight ""))
+                            (cons "transparency" (if (and ltransp (> (strlen ltransp) 0))
+                                                   (atoi ltransp) 0))
+                            (cons "plot" (if (and lplot (> (strlen lplot) 0))
+                                           lplot "Yes"))))))))))))
+          (close fp)
+          (elm-write-result
+            (list (cons "status" "ok")
+                  (cons "path" path)
+                  (cons "count" (length layers))
+                  (cons "layers" layers)))
+          (princ (strcat "\n[ELM] Imported " (itoa (length layers)) " layers from: " path)))
+        (progn
+          (elm-write-result (list (cons "error" "Could not open file")))
+          (princ "\n[ELM] Error opening CSV."))))
+    (progn
+      (elm-write-result (list (cons "status" "cancelled")))
+      (princ "\n[ELM] Import cancelled.")))
+  (princ))
+
+(defun elm-csv-split (line / result current in-quote i ch)
+  "Split a CSV line into a list of strings, respecting double-quote escaping."
+  (setq result '() current "" in-quote nil i 1)
+  (while (<= i (strlen line))
+    (setq ch (substr line i 1))
+    (cond
+      ((and (= ch "\"") (not in-quote))
+        (setq in-quote T))
+      ((and (= ch "\"") in-quote)
+        (if (and (<= (1+ i) (strlen line)) (= (substr line (1+ i) 1) "\""))
+          (progn (setq current (strcat current "\"")) (setq i (1+ i)))
+          (setq in-quote nil)))
+      ((and (= ch ",") (not in-quote))
+        (setq result (append result (list current)))
+        (setq current ""))
+      (T (setq current (strcat current ch))))
+    (setq i (1+ i)))
+  (append result (list current)))
+
+;;;=============================================================================
+;;; COMMAND: ELM-EXPORT-LAYER-CSV
+;;;=============================================================================
+
+(defun c:ELM-EXPORT-LAYER-CSV (/ schema layers path fp layer-data
+                                   lname lcolor ltype lweight ltransp lplot)
+  "Export the current layer schema to a CSV file."
+  (setq schema (elm-json-read-file (elm-config-path "layer_schema.json")))
+  (if (not schema)
+    (progn
+      (elm-write-result (list (cons "error" "Could not read layer_schema.json")))
+      (princ "\n[ELM] Error: layer_schema.json not found."))
+    (progn
+      (setq layers (cdr (assoc "layers" schema)))
+      (setq path (getfiled "Export Layer CSV" "" "csv" 1))
+      (if (and path (/= path ""))
+        (progn
+          (setq fp (open path "w"))
+          (if fp
+            (progn
+              (write-line "name,color,linetype,lineweight,transparency,plot" fp)
+              (foreach layer-data layers
+                (setq lname   (cdr (assoc "name" layer-data))
+                      lcolor  (cdr (assoc "color" layer-data))
+                      ltype   (cdr (assoc "linetype" layer-data))
+                      lweight (cdr (assoc "lineweight" layer-data))
+                      ltransp (cdr (assoc "transparency" layer-data))
+                      lplot   (cdr (assoc "plot" layer-data)))
+                (write-line
+                  (strcat "\"" (if lname lname "") "\","
+                          (if (numberp lcolor) (itoa (fix lcolor)) (if lcolor lcolor "")) ","
+                          "\"" (if ltype ltype "Continuous") "\","
+                          (cond
+                            ((numberp lweight) (rtos lweight 2 2))
+                            ((= (type lweight) 'STR) lweight)
+                            (T ""))
+                          ","
+                          (if (numberp ltransp) (itoa ltransp) (if ltransp ltransp "0")) ","
+                          (cond
+                            ((= lplot T) "Yes")
+                            ((= (type lplot) 'STR) lplot)
+                            (T "Yes")))
+                  fp))
+              (close fp)
+              (elm-write-result
+                (list (cons "status" "ok") (cons "path" path)))
+              (princ (strcat "\n[ELM] Layer CSV exported to: " path)))
+            (progn
+              (elm-write-result (list (cons "error" "Could not create file")))
+              (princ "\n[ELM] Error creating file."))))
+        (progn
+          (elm-write-result (list (cons "status" "cancelled")))
+          (princ "\n[ELM] Export cancelled.")))))
   (princ))
 
 ;;;-----------------------------------------------------------------------------
