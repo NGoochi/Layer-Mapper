@@ -23,6 +23,38 @@
 (defun elm-result-path ()
   (strcat *elm-exchange-dir* "elm_result.json"))
 
+(defun elm-target-map-path ()
+  (strcat *elm-exchange-dir* "elm_target_map.txt"))
+
+(defun elm-progress-path ()
+  (strcat *elm-exchange-dir* "elm_progress.txt"))
+
+(defun elm-read-target-map (/ fp line tab-pos bname layer result)
+  "Read block-name→layer target map from TSV file written by C# bridge.
+   Returns assoc list of (UPPERCASE-BLOCKNAME . layerName).
+   Overrides appear last in file, so consing gives them precedence in assoc lookup."
+  (setq fp (open (elm-target-map-path) "r"))
+  (if fp
+    (progn
+      (setq result '())
+      (while (setq line (read-line fp))
+        (setq tab-pos (vl-string-search "\t" line))
+        (if tab-pos
+          (setq bname (substr line 1 tab-pos)
+                layer (substr line (+ tab-pos 2))
+                result (cons (cons (strcase bname) layer) result))))
+      (close fp)
+      result)
+    nil))
+
+(defun elm-write-progress (current total / fp)
+  "Write progress counter for the C# bridge to relay to the UI."
+  (setq fp (open (elm-progress-path) "w"))
+  (if fp
+    (progn
+      (write-line (strcat (itoa current) "\t" (itoa total)) fp)
+      (close fp))))
+
 (defun elm-root-dir ()
   "Returns the content root directory containing config/ and ui/.
    Works for both dev layout (bridge.lsp at project root) and
@@ -108,12 +140,15 @@
         nil))
     nil))
 
-(defun elm-json-write-file (path data / fp)
-  "Write LISP data as JSON to a file."
+(defun elm-json-write-file (path data / jsonStr fp)
+  "Write LISP data as JSON to a file.
+   Builds the full JSON string in memory BEFORE opening the file so the
+   window where the file exists but is empty is negligible."
+  (setq jsonStr (elm-json-encode data))
   (setq fp (open path "w"))
   (if fp
     (progn
-      (write-line (elm-json-encode data) fp)
+      (write-line jsonStr fp)
       (close fp)
       T)
     nil))
@@ -226,6 +261,24 @@
 (defun elm-write-result (data)
   (elm-json-write-file (elm-result-path) data))
 
+(defun elm-write-error (msg)
+  "Emergency error writer — uses raw file I/O to guarantee a result file
+   exists even if the JSON encoder itself has issues."
+  (setq fp (open (elm-result-path) "w"))
+  (if fp
+    (progn
+      (write-line (strcat "{\"error\":\"" (elm-json-escape-string msg) "\"}") fp)
+      (close fp)))
+  (princ (strcat "\n[ELM] Error: " msg))
+  (princ))
+
+(defun elm-safe-command (body-fn / result)
+  "Wraps a LISP command body so any unhandled error still writes a result file."
+  (setq result (vl-catch-all-apply body-fn '()))
+  (if (vl-catch-all-error-p result)
+    (elm-write-error (vl-catch-all-error-message result)))
+  (princ))
+
 (defun elm-read-params ()
   (elm-json-read-file (elm-params-path)))
 
@@ -311,26 +364,21 @@
 ;;; COMMAND: ELM-RUN-PREPROCESS
 ;;;=============================================================================
 
-(defun c:ELM-RUN-PREPROCESS (/ params blocks log-entries)
+(defun c:ELM-RUN-PREPROCESS ()
   "Executes the pre-process pipeline: explode linked blocks, normalise, purge."
-  (setq params (elm-read-params))
-  (setq blocks (if params (cdr (assoc "blocks" params)) nil))
-  (setq log-entries '())
-
-  ;; Step 1: Explode linked model blocks
-  (setq log-entries (append log-entries (list (elm-preprocess-explode blocks))))
-
-  ;; Step 2: Normalise all entities
-  (setq log-entries (append log-entries (list (elm-preprocess-normalise))))
-
-  ;; Step 3: Purge
-  (setq log-entries (append log-entries (list (elm-preprocess-purge))))
-
-  (elm-write-result
-    (list
-      (cons "status" "ok")
-      (cons "steps" log-entries)))
-  (princ "\n[ELM] Pre-process complete.")
+  (elm-safe-command
+    (function (lambda (/ params blocks log-entries)
+      (setq params (elm-read-params))
+      (setq blocks (if params (cdr (assoc "blocks" params)) nil))
+      (setq log-entries '())
+      (setq log-entries (append log-entries (list (elm-preprocess-explode blocks))))
+      (setq log-entries (append log-entries (list (elm-preprocess-normalise))))
+      (setq log-entries (append log-entries (list (elm-preprocess-purge))))
+      (elm-write-result
+        (list
+          (cons "status" "ok")
+          (cons "steps" log-entries)))
+      (princ "\n[ELM] Pre-process complete."))))
   (princ))
 
 (defun elm-preprocess-explode (block-patterns / ss n i ent blkname matched
@@ -466,74 +514,76 @@
 ;;; COMMAND: ELM-GET-ALL-BLOCKS
 ;;;=============================================================================
 
-(defun c:ELM-GET-ALL-BLOCKS (/ ss n i ent blkname block-map pair result)
+(defun c:ELM-GET-ALL-BLOCKS ()
   "Returns all block definition names and instance counts from modelspace."
-  (setq block-map '())
-  (setq ss (ssget "_X" (list (cons 0 "INSERT") (cons 410 "Model"))))
-  (if ss
-    (progn
-      (setq n (sslength ss) i 0)
-      (repeat n
-        (setq ent (ssname ss i))
-        (setq blkname (elm-get-block-name ent))
-        (if (and blkname (> (strlen blkname) 0))
-          (progn
-            (setq pair (assoc blkname block-map))
-            (if pair
-              (setq block-map (subst (cons blkname (1+ (cdr pair))) pair block-map))
-              (setq block-map (cons (cons blkname 1) block-map)))))
-        (setq i (1+ i)))))
-  (setq result
-    (mapcar (function (lambda (p)
-              (list (cons "name" (car p)) (cons "count" (cdr p)))))
-            block-map))
-  (elm-write-result
-    (list
-      (cons "status" "ok")
-      (cons "totalInstances" (if ss (sslength ss) 0))
-      (cons "uniqueBlocks" (length block-map))
-      (cons "blocks" result)))
-  (princ (strcat "\n[ELM] Found " (itoa (length block-map)) " unique block definitions."))
-  (princ))
+  (elm-safe-command
+    (function (lambda (/ ss n i ent blkname block-map pair result)
+      (setq block-map '())
+      (setq ss (ssget "_X" (list (cons 0 "INSERT") (cons 410 "Model"))))
+      (if ss
+        (progn
+          (setq n (sslength ss) i 0)
+          (repeat n
+            (setq ent (ssname ss i))
+            (setq blkname (elm-get-block-name ent))
+            (if (and blkname (> (strlen blkname) 0))
+              (progn
+                (setq pair (assoc blkname block-map))
+                (if pair
+                  (setq block-map (subst (cons blkname (1+ (cdr pair))) pair block-map))
+                  (setq block-map (cons (cons blkname 1) block-map)))))
+            (setq i (1+ i)))))
+      (setq result
+        (mapcar (function (lambda (p)
+                  (list (cons "name" (car p)) (cons "count" (cdr p)))))
+                block-map))
+      (elm-write-result
+        (list
+          (cons "status" "ok")
+          (cons "totalInstances" (if ss (sslength ss) 0))
+          (cons "uniqueBlocks" (length block-map))
+          (cons "blocks" result)))
+      (princ (strcat "\n[ELM] Found " (itoa (length block-map)) " unique block definitions."))))))
 
 ;;;=============================================================================
 ;;; COMMAND: ELM-RUN-ENGINE
 ;;;=============================================================================
 
-(defun c:ELM-RUN-ENGINE (/ params rules mode blocks assignments unmatched
-                           blk-name blk-count target summary)
+(defun c:ELM-RUN-ENGINE ()
   "Matches block names against rules. Writes assignments map."
-  (setq params (elm-read-params))
-  (setq rules  (cdr (assoc "rules" params)))
-  (setq mode   (if (cdr (assoc "mode" params)) (cdr (assoc "mode" params)) "specificity"))
-  (setq blocks (cdr (assoc "blocks" params)))
+  (elm-safe-command
+    (function (lambda (/ params rules mode blocks assignments unmatched
+                         blk-name blk-count target summary)
+      (setq params (elm-read-params))
+      (setq rules  (cdr (assoc "rules" params)))
+      (setq mode   (if (cdr (assoc "mode" params)) (cdr (assoc "mode" params)) "specificity"))
+      (setq blocks (cdr (assoc "blocks" params)))
 
-  (setq assignments '() unmatched '())
-  (foreach blk blocks
-    (setq blk-name  (cdr (assoc "name" blk))
-          blk-count (cdr (assoc "count" blk)))
-    (setq target (elm-match-rules blk-name rules mode))
-    (if target
-      (setq assignments
-        (append assignments
-          (list (list (cons "name" blk-name)
-                      (cons "count" blk-count)
-                      (cons "layer" target)))))
-      (setq unmatched
-        (append unmatched
-          (list (list (cons "name" blk-name)
-                      (cons "count" blk-count)))))))
+      (setq assignments '() unmatched '())
+      (foreach blk blocks
+        (setq blk-name  (cdr (assoc "name" blk))
+              blk-count (cdr (assoc "count" blk)))
+        (setq target (elm-match-rules blk-name rules mode))
+        (if target
+          (setq assignments
+            (append assignments
+              (list (list (cons "name" blk-name)
+                          (cons "count" blk-count)
+                          (cons "layer" target)))))
+          (setq unmatched
+            (append unmatched
+              (list (list (cons "name" blk-name)
+                          (cons "count" blk-count)))))))
 
-  (setq summary
-    (list (cons "status" "ok")
-          (cons "matched" (length assignments))
-          (cons "unmatched" (length unmatched))
-          (cons "assignments" assignments)
-          (cons "unmatchedBlocks" unmatched)))
-  (elm-write-result summary)
-  (princ (strcat "\n[ELM] Engine: " (itoa (length assignments)) " matched, "
-                 (itoa (length unmatched)) " unmatched."))
-  (princ))
+      (setq summary
+        (list (cons "status" "ok")
+              (cons "matched" (length assignments))
+              (cons "unmatched" (length unmatched))
+              (cons "assignments" assignments)
+              (cons "unmatchedBlocks" unmatched)))
+      (elm-write-result summary)
+      (princ (strcat "\n[ELM] Engine: " (itoa (length assignments)) " matched, "
+                     (itoa (length unmatched)) " unmatched."))))))
 
 (defun elm-match-rules (blkname rules mode / best-layer best-specificity
                         rule pat layer spec)
@@ -570,19 +620,19 @@
 ;;; COMMAND: ELM-ENSURE-LAYERS
 ;;;=============================================================================
 
-(defun c:ELM-ENSURE-LAYERS (/ params schema layers cnt-created cnt-updated layer-data
-                              lname lcolor ltype lweight ltransp lplot)
-  "Creates/updates layers. Uses params 'layers' if provided, else reads layer_schema.json."
-  (setq params (elm-read-params))
-  (setq layers (cdr (assoc "layers" params)))
+(defun elm-ensure-layers-core (layers / schema cnt-created cnt-updated layer-data
+                                lname lcolor ltype lweight ltransp lplot)
+  "Core layer creation/update logic. Does NOT write to the result file.
+   If layers is nil, reads from layer_schema.json.
+   Returns status assoc list."
   (if (not layers)
     (progn
       (setq schema (elm-json-read-file (elm-config-path "layer_schema.json")))
       (if schema (setq layers (cdr (assoc "layers" schema))))))
   (if (not layers)
     (progn
-      (elm-write-result (list (cons "error" "No layer data available")))
-      (princ "\n[ELM] Error: no layer data found."))
+      (princ "\n[ELM] Warning: no layer data available.")
+      (list (cons "error" "No layer data available")))
     (progn
       (setq cnt-created 0 cnt-updated 0)
       (foreach layer-data layers
@@ -600,13 +650,20 @@
             (progn
               (elm-create-layer lname lcolor ltype lweight ltransp lplot)
               (setq cnt-created (1+ cnt-created))))))
-      (elm-write-result
-        (list (cons "status" "ok")
-              (cons "created" cnt-created)
-              (cons "updated" cnt-updated)))
       (princ (strcat "\n[ELM] Layers: " (itoa cnt-created) " created, "
-                     (itoa cnt-updated) " updated."))))
-  (princ))
+                     (itoa cnt-updated) " updated."))
+      (list (cons "status" "ok")
+            (cons "created" cnt-created)
+            (cons "updated" cnt-updated)))))
+
+(defun c:ELM-ENSURE-LAYERS ()
+  "Creates/updates layers. Uses params 'layers' if provided, else reads layer_schema.json."
+  (elm-safe-command
+    (function (lambda (/ params layers result)
+      (setq params (elm-read-params))
+      (setq layers (cdr (assoc "layers" params)))
+      (setq result (elm-ensure-layers-core layers))
+      (elm-write-result result)))))
 
 (defun elm-resolve-linetype (ltname / fallbacks fb)
   "Resolve a linetype name, falling back to standard equivalents."
@@ -673,70 +730,64 @@
 ;;; COMMAND: ELM-APPLY-LAYERS
 ;;;=============================================================================
 
-(defun c:ELM-APPLY-LAYERS (/ params assignments overrides ss n i ent blkname ed
-                              target-map target current-layer
-                              cnt-applied cnt-skipped cnt-missed)
-  "Commits layer assignments to the drawing. Skips entities already on the correct layer."
-  (setq params (elm-read-params))
-  (setq assignments (cdr (assoc "assignments" params)))
-  (setq overrides   (cdr (assoc "overrides" params)))
+(defun c:ELM-APPLY-LAYERS ()
+  "Commits layer assignments to the drawing.
+   Reads target map from fast TSV file (written by C# bridge) instead of JSON.
+   Reports progress every 200 entities for UI feedback."
+  (elm-safe-command
+    (function (lambda (/ target-map ss n i ent blkname ed
+                         target current-layer
+                         cnt-applied cnt-skipped cnt-missed)
+      ;; Read target map from fast TSV (no JSON parsing)
+      (setq target-map (elm-read-target-map))
+      (if (not target-map)
+        (progn
+          (elm-write-result (list (cons "error" "No target map file — check bridge")))
+          (princ "\n[ELM] Error: elm_target_map.txt not found."))
+        (progn
+          ;; Ensure all schema layers exist (uses core helper — no result file written)
+          (elm-ensure-layers-core nil)
 
-  ;; Build lookup: block name (uppercase) -> target layer
-  (setq target-map '())
-  (foreach a assignments
-    (setq target-map
-      (cons (cons (strcase (cdr (assoc "name" a))) (cdr (assoc "layer" a)))
-            target-map)))
-  ;; Overrides take precedence
-  (if overrides
-    (foreach o overrides
-      (setq target-map
-        (cons (cons (strcase (cdr (assoc "name" o))) (cdr (assoc "layer" o)))
-              target-map))))
+          (command "._UNDO" "_BE")
+          (setq cnt-applied 0 cnt-skipped 0 cnt-missed 0)
+          (setq ss (ssget "_X" (list (cons 0 "INSERT") (cons 410 "Model"))))
+          (if ss
+            (progn
+              (setq n (sslength ss) i 0)
+              (repeat n
+                (setq ent (ssname ss i))
+                (setq blkname (elm-get-block-name ent))
+                (if blkname
+                  (progn
+                    (setq target (cdr (assoc (strcase blkname) target-map)))
+                    (if target
+                      (if (tblsearch "LAYER" target)
+                        (progn
+                          (setq ed (entget ent))
+                          (setq current-layer (cdr (assoc 8 ed)))
+                          (if (= (strcase current-layer) (strcase target))
+                            (setq cnt-skipped (1+ cnt-skipped))
+                            (progn
+                              (vl-catch-all-apply
+                                (function (lambda ()
+                                  (entmod (subst (cons 8 target) (assoc 8 ed) ed))))
+                                '())
+                              (setq cnt-applied (1+ cnt-applied)))))
+                        (setq cnt-missed (1+ cnt-missed)))
+                      (setq cnt-missed (1+ cnt-missed)))))
+                (if (= (rem i 200) 0)
+                  (elm-write-progress i n))
+                (setq i (1+ i)))))
+          (command "._UNDO" "_END")
 
-  ;; First ensure all target layers exist
-  (c:ELM-ENSURE-LAYERS)
-
-  ;; Apply in a single undo group
-  (command "._UNDO" "_BE")
-  (setq cnt-applied 0 cnt-skipped 0 cnt-missed 0)
-  (setq ss (ssget "_X" (list (cons 0 "INSERT") (cons 410 "Model"))))
-  (if ss
-    (progn
-      (setq n (sslength ss) i 0)
-      (repeat n
-        (setq ent (ssname ss i))
-        (setq blkname (elm-get-block-name ent))
-        (if blkname
-          (progn
-            (setq target (cdr (assoc (strcase blkname) target-map)))
-            (if target
-              (if (tblsearch "LAYER" target)
-                (progn
-                  (setq ed (entget ent))
-                  (setq current-layer (cdr (assoc 8 ed)))
-                  (if (= (strcase current-layer) (strcase target))
-                    (setq cnt-skipped (1+ cnt-skipped))
-                    (progn
-                      (vl-catch-all-apply
-                        (function (lambda ()
-                          (entmod (subst (cons 8 target) (assoc 8 ed) ed))))
-                        '())
-                      (setq cnt-applied (1+ cnt-applied)))))
-                (setq cnt-missed (1+ cnt-missed)))
-              (setq cnt-missed (1+ cnt-missed)))))
-        (setq i (1+ i)))))
-  (command "._UNDO" "_END")
-
-  (elm-write-result
-    (list (cons "status" "ok")
-          (cons "applied" cnt-applied)
-          (cons "skipped" cnt-skipped)
-          (cons "missed" cnt-missed)))
-  (princ (strcat "\n[ELM] Applied: " (itoa cnt-applied) " changed, "
-                 (itoa cnt-skipped) " already correct, "
-                 (itoa cnt-missed) " missed."))
-  (princ))
+          (elm-write-result
+            (list (cons "status" "ok")
+                  (cons "applied" cnt-applied)
+                  (cons "skipped" cnt-skipped)
+                  (cons "missed" cnt-missed)))
+          (princ (strcat "\n[ELM] Applied: " (itoa cnt-applied) " changed, "
+                         (itoa cnt-skipped) " already correct, "
+                         (itoa cnt-missed) " missed."))))))))
 
 ;;;=============================================================================
 ;;; COMMAND: ELM-SAVE-RULESET / ELM-LOAD-RULESET

@@ -46,12 +46,38 @@ if (window.chrome && window.chrome.webview) {
     if (typeof data === 'string') {
       try { data = JSON.parse(data); } catch (e) { data = { raw: data }; }
     }
+    // Progress updates from the bridge — show feedback without resolving the promise
+    if (data && data._progress) {
+      onBridgeProgress(data._progress);
+      return;
+    }
     if (pendingResolve) {
       const resolve = pendingResolve;
       pendingResolve = null;
       resolve(data);
     }
   });
+}
+
+let _lastProgressPct = -1;
+
+function onBridgeProgress(text) {
+  const parts = text.split('\t');
+  if (parts.length === 2) {
+    const current = parseInt(parts[0], 10);
+    const total = parseInt(parts[1], 10);
+    if (!isNaN(current) && !isNaN(total) && total > 0) {
+      const pct = Math.round((current / total) * 100);
+      const btn = document.getElementById('btn-apply');
+      if (btn) btn.textContent = `Applying... ${pct}%`;
+      // Log at every 10% increment to avoid spamming
+      const bucket = Math.floor(pct / 10) * 10;
+      if (bucket > _lastProgressPct) {
+        _lastProgressPct = bucket;
+        log(`Progress: ${current.toLocaleString()} / ${total.toLocaleString()} entities (${pct}%)`, 'info');
+      }
+    }
+  }
 }
 
 // ─── Logging ─────────────────────────────────────────────────────
@@ -703,6 +729,83 @@ function defaultRulesBuiltin() {
   ];
 }
 
+// ─── Matching Engine (runs entirely in JS — no LISP round-trip) ─
+
+function wcmatch(str, pattern) {
+  return pattern.split(',').some(p => wcmatchSingle(str, p.trim()));
+}
+
+function wcmatchSingle(str, pattern) {
+  let regex = '^';
+  let negate = false;
+  let i = 0;
+  if (pattern.charAt(0) === '~') { negate = true; i = 1; }
+  for (; i < pattern.length; i++) {
+    const ch = pattern[i];
+    switch (ch) {
+      case '*': regex += '.*'; break;
+      case '?': regex += '.'; break;
+      case '#': regex += '\\d'; break;
+      case '@': regex += '[a-zA-Z]'; break;
+      case '.': regex += '[^a-zA-Z0-9 ]'; break;
+      case '`':
+        if (i + 1 < pattern.length) { i++; regex += pattern[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+        break;
+      case '[': {
+        const close = pattern.indexOf(']', i + 1);
+        if (close >= 0) {
+          let inner = pattern.substring(i + 1, close);
+          regex += inner.charAt(0) === '~'
+            ? '[^' + inner.substring(1).replace(/[\]\\]/g, '\\$&') + ']'
+            : '[' + inner.replace(/[\]\\]/g, '\\$&') + ']';
+          i = close;
+        } else { regex += '\\['; }
+        break;
+      }
+      default: regex += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  regex += '$';
+  try {
+    const result = new RegExp(regex, 'i').test(str);
+    return negate ? !result : result;
+  } catch (_) { return false; }
+}
+
+function patternSpecificity(pattern) {
+  let count = 0;
+  for (let i = 0; i < pattern.length; i++) {
+    if (!'*?#@.[]~`'.includes(pattern[i])) count++;
+  }
+  return count;
+}
+
+function matchBlocksToRules(blocks, rules, mode) {
+  const assignments = [];
+  const unmatched = [];
+  for (const block of blocks) {
+    let bestLayer = null;
+    let bestSpec = -1;
+    for (const rule of rules) {
+      if (!rule.pattern || !rule.layer) continue;
+      if (wcmatch(block.name, rule.pattern)) {
+        if (mode === 'manual') {
+          if (!bestLayer) bestLayer = rule.layer;
+        } else {
+          const spec = patternSpecificity(rule.pattern);
+          if (spec > bestSpec) { bestLayer = rule.layer; bestSpec = spec; }
+        }
+      }
+    }
+    if (bestLayer) {
+      assignments.push({ name: block.name, count: block.count, layer: bestLayer });
+    } else {
+      unmatched.push({ name: block.name, count: block.count });
+    }
+  }
+  return { matched: assignments.length, unmatched: unmatched.length, assignments, unmatchedBlocks: unmatched };
+}
+
 // ─── Engine ──────────────────────────────────────────────────────
 
 async function runEngine() {
@@ -711,7 +814,6 @@ async function runEngine() {
   btn.textContent = 'Running...';
   log('Fetching blocks from drawing...', 'info');
 
-  // Step 1: Get all blocks
   const blocksResult = await sendToLisp('elm-get-all-blocks');
   if (blocksResult.error) {
     log(`Error: ${blocksResult.error}`, 'error');
@@ -723,20 +825,8 @@ async function runEngine() {
   state.blocks = blocksResult.blocks || [];
   log(`Found ${blocksResult.uniqueBlocks} unique blocks (${blocksResult.totalInstances} instances)`, 'info');
 
-  // Step 2: Run matching engine
   log('Running matching engine...', 'info');
-  const engineResult = await sendToLisp('elm-run-engine', {
-    rules: state.rules,
-    mode: state.ruleMode,
-    blocks: state.blocks,
-  });
-
-  if (engineResult.error) {
-    log(`Engine error: ${engineResult.error}`, 'error');
-    btn.disabled = false;
-    btn.innerHTML = '&#9654; RUN ENGINE';
-    return;
-  }
+  const engineResult = matchBlocksToRules(state.blocks, state.rules, state.ruleMode);
 
   state.assignments = engineResult.assignments || [];
   state.unmatched = engineResult.unmatchedBlocks || [];
@@ -768,6 +858,7 @@ async function applyToDrawing() {
   const btn = document.getElementById('btn-apply');
   btn.disabled = true;
   btn.textContent = 'Applying...';
+  _lastProgressPct = -1;
 
   const currentMap = buildAppliedMap(state.assignments, state.overrides);
   const diffAssignments = [];
