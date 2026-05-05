@@ -365,7 +365,8 @@
 ;;;=============================================================================
 
 (defun c:ELM-RUN-PREPROCESS ()
-  "Executes the pre-process pipeline: explode linked blocks, normalise, purge."
+  "Executes the full pre-process pipeline: explode linked blocks, zero, purge.
+   If no blocks are specified the explode step skips and the rest still runs."
   (elm-safe-command
     (function (lambda (/ params blocks log-entries)
       (setq params (elm-read-params))
@@ -379,6 +380,38 @@
           (cons "status" "ok")
           (cons "steps" log-entries)))
       (princ "\n[ELM] Pre-process complete."))))
+  (princ))
+
+;;;=============================================================================
+;;; COMMAND: ELM-EXPLODE / ELM-ZERO / ELM-PURGE
+;;; Individual pre-process steps so the UI can run any one in isolation.
+;;;=============================================================================
+
+(defun c:ELM-EXPLODE ()
+  "Explode linked blocks only. Requires 'blocks' in params."
+  (elm-safe-command
+    (function (lambda (/ params blocks step)
+      (setq params (elm-read-params))
+      (setq blocks (if params (cdr (assoc "blocks" params)) nil))
+      (setq step (elm-preprocess-explode blocks))
+      (elm-write-result (cons (cons "status" "ok") step)))))
+  (princ))
+
+(defun c:ELM-ZERO ()
+  "Reset every entity (model space + block definitions) to Layer 0
+   and ByLayer for color, linetype, lineweight, transparency. No params required."
+  (elm-safe-command
+    (function (lambda (/ step)
+      (setq step (elm-preprocess-normalise))
+      (elm-write-result (cons (cons "status" "ok") step)))))
+  (princ))
+
+(defun c:ELM-PURGE ()
+  "Purge unused block definitions only. No params required."
+  (elm-safe-command
+    (function (lambda (/ step)
+      (setq step (elm-preprocess-purge))
+      (elm-write-result (cons (cons "status" "ok") step)))))
   (princ))
 
 (defun elm-preprocess-explode (block-patterns / ss n i ent blkname matched
@@ -620,11 +653,14 @@
 ;;; COMMAND: ELM-ENSURE-LAYERS
 ;;;=============================================================================
 
-(defun elm-ensure-layers-core (layers / schema cnt-created cnt-updated layer-data
+(defun elm-ensure-layers-core (layers / schema cnt-created cnt-updated cnt-failed
+                                failed-names layer-data
                                 lname lcolor ltype lweight ltransp lplot)
   "Core layer creation/update logic. Does NOT write to the result file.
    If layers is nil, reads from layer_schema.json.
-   Returns status assoc list."
+   Counters reflect actual success: a failed entmake / vla-* call increments
+   cnt-failed (and the layer name is captured) instead of being miscounted
+   as a success. Returns status assoc list."
   (if (not layers)
     (progn
       (setq schema (elm-json-read-file (elm-config-path "layer_schema.json")))
@@ -634,7 +670,7 @@
       (princ "\n[ELM] Warning: no layer data available.")
       (list (cons "error" "No layer data available")))
     (progn
-      (setq cnt-created 0 cnt-updated 0)
+      (setq cnt-created 0 cnt-updated 0 cnt-failed 0 failed-names '())
       (foreach layer-data layers
         (setq lname   (cdr (assoc "name" layer-data))
               lcolor  (cdr (assoc "color" layer-data))
@@ -644,17 +680,24 @@
               lplot   (cdr (assoc "plot" layer-data)))
         (if lname
           (if (tblsearch "LAYER" lname)
-            (progn
-              (elm-update-layer lname lcolor ltype lweight ltransp lplot)
-              (setq cnt-updated (1+ cnt-updated)))
-            (progn
-              (elm-create-layer lname lcolor ltype lweight ltransp lplot)
-              (setq cnt-created (1+ cnt-created))))))
+            (if (elm-update-layer lname lcolor ltype lweight ltransp lplot)
+              (setq cnt-updated (1+ cnt-updated))
+              (progn
+                (setq cnt-failed (1+ cnt-failed))
+                (setq failed-names (cons lname failed-names))))
+            (if (elm-create-layer lname lcolor ltype lweight ltransp lplot)
+              (setq cnt-created (1+ cnt-created))
+              (progn
+                (setq cnt-failed (1+ cnt-failed))
+                (setq failed-names (cons lname failed-names)))))))
       (princ (strcat "\n[ELM] Layers: " (itoa cnt-created) " created, "
-                     (itoa cnt-updated) " updated."))
+                     (itoa cnt-updated) " updated, "
+                     (itoa cnt-failed) " failed."))
       (list (cons "status" "ok")
             (cons "created" cnt-created)
-            (cons "updated" cnt-updated)))))
+            (cons "updated" cnt-updated)
+            (cons "failed" cnt-failed)
+            (cons "failedLayers" (reverse failed-names))))))
 
 (defun c:ELM-ENSURE-LAYERS ()
   "Creates/updates layers. Uses params 'layers' if provided, else reads layer_schema.json."
@@ -663,7 +706,8 @@
       (setq params (elm-read-params))
       (setq layers (cdr (assoc "layers" params)))
       (setq result (elm-ensure-layers-core layers))
-      (elm-write-result result)))))
+      (elm-write-result result))))
+  (princ))
 
 (defun elm-resolve-linetype (ltname / fallbacks fb)
   "Resolve a linetype name, falling back to standard equivalents."
@@ -691,40 +735,63 @@
     ((= (type mm-val) 'INT) mm-val)
     (T -1)))
 
-(defun elm-create-layer (lname lcolor ltype lweight ltransp lplot / dxf resolvedLT lwEnum)
-  "Create a new layer with specified properties."
+(defun elm-create-layer (lname lcolor ltype lweight ltransp lplot / dxf resolvedLT lwEnum result)
+  "Create a new layer with specified properties.
+   Returns T on success, nil on failure. AutoCAD 2026 requires the
+   AcDbSymbolTableRecord / AcDbLayerTableRecord subclass markers on
+   table-record entmakes; older versions were lenient and omitting
+   them was the silent-fail bug behind 'Load to DWG' doing nothing."
   (setq resolvedLT (elm-resolve-linetype ltype)
         lwEnum     (elm-lineweight-mm-to-enum lweight))
-  (setq dxf (list (cons 0 "LAYER") (cons 2 lname) (cons 70 0)))
+  (setq dxf (list (cons 0 "LAYER")
+                  (cons 100 "AcDbSymbolTableRecord")
+                  (cons 100 "AcDbLayerTableRecord")
+                  (cons 2 lname)
+                  (cons 70 0)))
   (if (and lcolor (numberp lcolor))
     (setq dxf (append dxf (list (cons 62 (fix lcolor))))))
   (if resolvedLT
     (setq dxf (append dxf (list (cons 6 resolvedLT)))))
-  (entmake dxf)
-  (elm-update-layer lname lcolor ltype lweight ltransp lplot))
+  (setq result (entmake dxf))
+  (if result
+    (progn
+      (elm-update-layer lname lcolor ltype lweight ltransp lplot)
+      T)
+    (progn
+      (princ (strcat "\n[ELM] entmake failed for layer: " (if lname lname "(nil)")))
+      nil)))
 
-(defun elm-update-layer (lname lcolor ltype lweight ltransp lplot / lay resolvedLT lwEnum)
-  "Update properties of an existing layer."
+(defun elm-update-layer (lname lcolor ltype lweight ltransp lplot / lay resolvedLT lwEnum result)
+  "Update properties of an existing layer.
+   Returns T on success, nil on failure. Errors are reported to the
+   command line instead of being silently swallowed."
   (setq resolvedLT (elm-resolve-linetype ltype)
         lwEnum     (elm-lineweight-mm-to-enum lweight))
-  (vl-catch-all-apply
-    (function
-      (lambda ()
-        (setq lay (vla-item
-                    (vla-get-layers
-                      (vla-get-activedocument (vlax-get-acad-object)))
-                    lname))
-        (if (and lcolor (numberp lcolor))
-          (vla-put-color lay (fix lcolor)))
-        (if resolvedLT
-          (vla-put-linetype lay resolvedLT))
-        (if (and lwEnum (/= lwEnum -1))
-          (vla-put-lineweight lay lwEnum))
-        (if lplot
-          (vla-put-plottable lay
-            (if (or (= lplot T) (= (strcase (if (= (type lplot) 'STR) lplot "")) "YES"))
-              :vlax-true :vlax-false)))))
-    '()))
+  (setq result
+    (vl-catch-all-apply
+      (function
+        (lambda ()
+          (setq lay (vla-item
+                      (vla-get-layers
+                        (vla-get-activedocument (vlax-get-acad-object)))
+                      lname))
+          (if (and lcolor (numberp lcolor))
+            (vla-put-color lay (fix lcolor)))
+          (if resolvedLT
+            (vla-put-linetype lay resolvedLT))
+          (if (and lwEnum (/= lwEnum -1))
+            (vla-put-lineweight lay lwEnum))
+          (if lplot
+            (vla-put-plottable lay
+              (if (or (= lplot T) (= (strcase (if (= (type lplot) 'STR) lplot "")) "YES"))
+                :vlax-true :vlax-false)))))
+      '()))
+  (if (vl-catch-all-error-p result)
+    (progn
+      (princ (strcat "\n[ELM] update failed for layer '" (if lname lname "(nil)") "': "
+                     (vl-catch-all-error-message result)))
+      nil)
+    T))
 
 ;;;=============================================================================
 ;;; COMMAND: ELM-APPLY-LAYERS

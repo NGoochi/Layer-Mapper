@@ -27,8 +27,17 @@
           <button class="btn btn-sm" onclick="addManualPattern()" title="Add pattern">+</button>
           <button class="btn btn-sm" onclick="pickBlock()" title="Pick block from drawing">Pick</button>
           <button class="btn btn-sm btn-danger" onclick="removeSelectedLinked()" title="Remove selected">-</button>
+        </div>
+        <div class="btn-row" style="gap:4px; margin-top:4px">
+          <button class="btn btn-sm" onclick="runExplode()" id="btn-explode"
+                  title="Explode the listed linked blocks (one level only)">Explode</button>
+          <button class="btn btn-sm" onclick="runZero()" id="btn-zero"
+                  title="Set every entity to Layer 0 with all properties ByLayer">Zero</button>
+          <button class="btn btn-sm" onclick="runPurge()" id="btn-purge"
+                  title="Purge unused block definitions">Purge</button>
           <div class="spacer"></div>
-          <button class="btn btn-sm btn-primary" onclick="runPreProcess()" id="btn-preprocess">&#9654; RUN</button>
+          <button class="btn btn-sm btn-primary" onclick="runPreProcess()" id="btn-preprocess"
+                  title="Run Explode, Zero, then Purge in sequence">&#9654; RUN ALL</button>
         </div>
         <div class="layer-manager-row">
           <label class="checkbox-label">

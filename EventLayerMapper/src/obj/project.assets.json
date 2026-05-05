@@ -2,7 +2,7 @@
   "version": 3,
   "targets": {
     "net8.0-windows7.0": {
-      "Microsoft.Web.WebView2/1.0.3800.47": {
+      "Microsoft.Web.WebView2/1.0.3912.50": {
         "type": "package",
         "build": {
           "buildTransitive/Microsoft.Web.WebView2.targets": {}
@@ -25,10 +25,10 @@
     }
   },
   "libraries": {
-    "Microsoft.Web.WebView2/1.0.3800.47": {
-      "sha512": "vluoF9sqb72AB02yYs1UXW/2/VsxOMl2idiFJNvG993sOw3bHJvjHXmd3tqevTd9s3Md/9FgEzkOXoUl2Nb/ww==",
+    "Microsoft.Web.WebView2/1.0.3912.50": {
+      "sha512": "mEIKZDSmb6CxGWKoxaxTSJ0yi0DD2zp29TA7kJY2GdanuH3c5aYruwfqsm3OsYn/h2hUhybQZvfbxyZe4O+X4Q==",
       "type": "package",
-      "path": "microsoft.web.webview2/1.0.3800.47",
+      "path": "microsoft.web.webview2/1.0.3912.50",
       "hasTools": true,
       "files": [
         ".nupkg.metadata",
@@ -74,7 +74,7 @@
         "lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.WinForms.xml",
         "lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Wpf.dll",
         "lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Wpf.xml",
-        "microsoft.web.webview2.1.0.3800.47.nupkg.sha512",
+        "microsoft.web.webview2.1.0.3912.50.nupkg.sha512",
         "microsoft.web.webview2.nuspec",
         "runtimes/win-arm64/native/WebView2Loader.dll",
         "runtimes/win-arm64/native_uap/Microsoft.Web.WebView2.Core.dll",
@@ -135,11 +135,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "c:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj",
+      "projectUniqueName": "C:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj",
       "projectName": "EventLayerMapper",
-      "projectPath": "c:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj",
+      "projectPath": "C:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj",
       "packagesPath": "C:\\Users\\User\\.nuget\\packages\\",
-      "outputPath": "c:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\obj\\",
+      "outputPath": "C:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\obj\\",
       "projectStyle": "PackageReference",
       "fallbackFolders": [
         "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"

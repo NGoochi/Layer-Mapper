@@ -190,8 +190,18 @@ async function loadLayersToDrawing() {
   const result = await sendToLisp('elm-ensure-layers', params);
   if (result.error) {
     log(`Error: ${result.error}`, 'error');
+    return;
+  }
+  const failed = result.failed || 0;
+  const failedLayers = result.failedLayers || [];
+  const summary = `Layers loaded: ${result.created} created, ${result.updated} updated`;
+  if (failed > 0) {
+    log(`${summary}, ${failed} FAILED`, 'error');
+    const preview = failedLayers.slice(0, 5).join(', ');
+    const more = failedLayers.length > 5 ? ` (+${failedLayers.length - 5} more)` : '';
+    log(`Failed layers: ${preview}${more}`, 'error');
   } else {
-    log(`Layers loaded: ${result.created} created, ${result.updated} updated`, 'success');
+    log(summary, 'success');
   }
 }
 
@@ -260,19 +270,19 @@ function selectLinked(event, idx) {
 }
 
 async function runPreProcess() {
-  if (state.linkedBlocks.length === 0) {
-    log('No linked blocks specified — add blocks first', 'warning');
-    return;
-  }
   const btn = document.getElementById('btn-preprocess');
   btn.disabled = true;
   btn.textContent = 'Running...';
-  log('Starting pre-process...', 'info');
+  if (state.linkedBlocks.length === 0) {
+    log('Starting pre-process (no linked blocks — explode will be skipped)...', 'info');
+  } else {
+    log('Starting pre-process...', 'info');
+  }
 
   const result = await sendToLisp('elm-run-preprocess', { blocks: state.linkedBlocks });
 
   btn.disabled = false;
-  btn.innerHTML = '&#9654; RUN';
+  btn.innerHTML = '&#9654; RUN ALL';
 
   if (result.error) {
     log(`Pre-process error: ${result.error}`, 'error');
@@ -282,15 +292,87 @@ async function runPreProcess() {
   if (result.steps) {
     result.steps.forEach(step => {
       if (step.step === 'explode') {
-        log(`Explode: ${step.exploded || 0} of ${step.matched || 0} matched blocks exploded`, 'success');
+        if (step.skipped) {
+          log('Explode: skipped (no linked blocks)', 'info');
+        } else {
+          log(`Explode: ${step.exploded || 0} of ${step.matched || 0} matched blocks exploded`, 'success');
+        }
       } else if (step.step === 'normalise') {
-        log(`Normalise: ${step.modelSpaceChanged || 0} model entities, ${step.blockEntsChanged || 0} block entities reset`, 'success');
+        log(`Zero: ${step.modelSpaceChanged || 0} model entities, ${step.blockEntsChanged || 0} block entities reset`, 'success');
       } else if (step.step === 'purge') {
         log('Purge complete', 'success');
       }
     });
   }
   log('Pre-process finished', 'success');
+}
+
+async function runExplode() {
+  if (state.linkedBlocks.length === 0) {
+    log('Explode needs at least one linked block pattern', 'warning');
+    return;
+  }
+  const btn = document.getElementById('btn-explode');
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '...';
+  log('Exploding linked blocks...', 'info');
+
+  const result = await sendToLisp('elm-explode', { blocks: state.linkedBlocks });
+
+  btn.disabled = false;
+  btn.textContent = orig;
+
+  if (result.error) {
+    log(`Explode error: ${result.error}`, 'error');
+    return;
+  }
+  const matched = result.matched || 0;
+  const exploded = result.exploded || 0;
+  const failed = result.failed || 0;
+  if (failed > 0) {
+    log(`Explode: ${exploded} of ${matched} matched, ${failed} failed`, 'warning');
+  } else {
+    log(`Explode: ${exploded} of ${matched} matched blocks exploded`, 'success');
+  }
+}
+
+async function runZero() {
+  const btn = document.getElementById('btn-zero');
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '...';
+  log('Zeroing entities (Layer 0, ByLayer)...', 'info');
+
+  const result = await sendToLisp('elm-zero');
+
+  btn.disabled = false;
+  btn.textContent = orig;
+
+  if (result.error) {
+    log(`Zero error: ${result.error}`, 'error');
+    return;
+  }
+  log(`Zero: ${result.modelSpaceChanged || 0} model entities, ${result.blockEntsChanged || 0} block entities reset`, 'success');
+}
+
+async function runPurge() {
+  const btn = document.getElementById('btn-purge');
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '...';
+  log('Purging unused blocks...', 'info');
+
+  const result = await sendToLisp('elm-purge');
+
+  btn.disabled = false;
+  btn.textContent = orig;
+
+  if (result.error) {
+    log(`Purge error: ${result.error}`, 'error');
+    return;
+  }
+  log('Purge complete', 'success');
 }
 
 // ─── Blocks Tab ──────────────────────────────────────────────────

@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "c:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj": {}
+    "C:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj": {}
   },
   "projects": {
-    "c:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj": {
+    "C:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "c:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj",
+        "projectUniqueName": "C:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj",
         "projectName": "EventLayerMapper",
-        "projectPath": "c:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj",
+        "projectPath": "C:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\EventLayerMapper.csproj",
         "packagesPath": "C:\\Users\\User\\.nuget\\packages\\",
-        "outputPath": "c:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\obj\\",
+        "outputPath": "C:\\Users\\User\\Documents\\EnterTech\\NZICC Drafting\\Layer Mapper\\EventLayerMapper\\src\\obj\\",
         "projectStyle": "PackageReference",
         "fallbackFolders": [
           "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"

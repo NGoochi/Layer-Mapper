@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("EventLayerMapper")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+796675b3e5c3767248ec7132129489bc254fefeb")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+2c0125cc93ea040181b0d90f76e501a158250824")]
 [assembly: System.Reflection.AssemblyProductAttribute("EventLayerMapper")]
 [assembly: System.Reflection.AssemblyTitleAttribute("EventLayerMapper")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

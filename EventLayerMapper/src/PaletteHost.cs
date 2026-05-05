@@ -19,6 +19,22 @@ public class PaletteHost
 
     internal static WebView2? WebView => _webView;
 
+    [CommandMethod("ELM-RELOAD", CommandFlags.Session)]
+    public static void ReloadPalette()
+    {
+        var doc = Autodesk.AutoCAD.ApplicationServices.Core.Application
+            .DocumentManager.MdiActiveDocument;
+        if (_webView?.CoreWebView2 == null)
+        {
+            doc?.Editor.WriteMessage(
+                "\n[ELM] Palette not yet loaded \u2014 type ELM first.");
+            return;
+        }
+        _webView.CoreWebView2.Reload();
+        doc?.Editor.WriteMessage(
+            "\n[ELM] Palette reloaded (palette.html / palette.js re-fetched from disk).");
+    }
+
     [CommandMethod("ELM", CommandFlags.Session)]
     public static void ShowPalette()
     {
@@ -66,7 +82,11 @@ public class PaletteHost
             await host.WebViewControl.EnsureCoreWebView2Async(env);
 
             host.WebViewControl.CoreWebView2.Settings.IsWebMessageEnabled = true;
-            host.WebViewControl.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            // Dev-friendly: right-click menu (Reload, Inspect) and F12 dev tools.
+            // The right-click menu is the only way to manually refresh the palette
+            // after editing palette.html / palette.js without restarting AutoCAD.
+            host.WebViewControl.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+            host.WebViewControl.CoreWebView2.Settings.AreDevToolsEnabled = true;
 
             var rootDir = ResolveContentRoot();
             var uiDir = Path.Combine(rootDir, "ui");
